@@ -11,9 +11,7 @@ Walk into the game's campers, sleep in them, change your clothes, and put up a c
 ![VISE](https://img.shields.io/badge/VISE-0.9.0%20or%20newer-8a93a6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3ddc84)](LICENSE)
 
-<img src="docs/camp.webp" width="860" alt="A camp on a green meadow beside an Osprey Journey: chairs, a pavilion with table, a garden gnome and a small dog">
-
-**[▶ Watch the trailer](https://github.com/Zlizz3R/Immersive-Camping/releases/latest/download/Immersive-Camping-Trailer.mp4)** (75 seconds)
+<a href="https://zlizz3r.github.io/Immersive-Camping/"><img src="docs/trailer.jpg" width="860" alt="Watch the trailer. A camp on a green meadow beside an Osprey Journey: chairs, a pavilion with table, a garden gnome and a small dog"></a>
 
 </div>
 
