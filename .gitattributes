@@ -1,0 +1,9 @@
+* text=auto
+*.cmd text eol=crlf
+*.luau text eol=lf
+*.opus binary
+*.jpg binary
+*.png binary
+*.webp binary
+*.mp4 binary
+*.zip binary

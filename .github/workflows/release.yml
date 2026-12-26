@@ -1,0 +1,23 @@
+# A pushed version tag (v1.0.0) becomes a release with the zip and the trailer from the folder "release". Pushed again, it renews the zip and the text.
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Make or renew the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V="${GITHUB_REF_NAME#v}"; Z="release/Immersive-Camping-$V.zip"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$Z" release/*.mp4 --clobber
+            gh release edit "$GITHUB_REF_NAME" --title "Immersive Camping $V" --notes-file release/notes.md --latest
+          else
+            gh release create "$GITHUB_REF_NAME" "$Z" release/*.mp4 --verify-tag --title "Immersive Camping $V" --notes-file release/notes.md
+          fi
