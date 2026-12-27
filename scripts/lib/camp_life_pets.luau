@@ -500,6 +500,7 @@ return function(api: any, hands: any): any
 		local list = GESTURES[who]
 		Clips.play(api.me(), list.dict, (list :: any)[what], { upper_body = true, secondary = true, blend_in = 0.3, blend_out = 0.4 })
 	end
+	M.petting = require("camp_life_petting")(api, { walk = hands.walk, face = face, small = function() gesture("stroke") end, on_feet = function(): boolean return api.on_feet == nil or api.on_feet() end })
 	local function here(l: any): any
 		local px, py, pz = api.pos(api.me())
 		local x, y, z = api.pos(l.h)
@@ -509,11 +510,20 @@ return function(api: any, hands: any): any
 	function M.stroke(p: any, l: any, by_game: boolean?)
 		local tier = if (l.fear or 0) > 0 then math.min(2, M.tier(p)) else M.tier(p)
 		if by_game then log("the game's petting: " .. hands.name(p)) else
-			face(api.me(), l.h, 800)
-			gesture("stroke")
-			if tier <= 2 and math.random() < (if tier == 1 then 1 else 0.5) then step_back(here(l), 4, 2.0) begin(l, "off", 3) return end -- not yet
-			begin(l, "off", 5)
-			face(l.h, api.me(), 5000)
+			if tier <= 2 and math.random() < (if tier == 1 then 1 else 0.5) then -- not yet
+				face(api.me(), l.h, 800)
+				gesture("stroke")
+				step_back(here(l), 4, 2.0)
+				begin(l, "off", 3)
+				return
+			end
+			if M.petting.start(p.kind, l.h, who == 2) then begin(l, "off", 14)
+			else
+				face(api.me(), l.h, 800)
+				gesture("stroke")
+				begin(l, "off", 5)
+				face(l.h, api.me(), 5000)
+			end
 		end
 		earn(p, "stroke", 2, 3)
 		l.fear = math.max(0, (l.fear or 0) - 30)
@@ -695,7 +705,8 @@ return function(api: any, hands: any): any
 		return false
 	end
 	-- Every frame: a shot lasts no longer than that.
-	function M.frame()
+	function M.frame(dt: number)
+		M.petting.tick(dt)
 		if any_here and not shot and try("PED::IS_PED_SHOOTING", "h->b", api.me()) == true then shot = true end
 	end
 	function M.tick(dt: number) -- before they are steered

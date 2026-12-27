@@ -62,7 +62,7 @@ local FURN = {
 	{ P .. "fishing_bucket_01a", "Angeleimer" },
 	{ P .. "rod_tripod_01a", "Rutenständer", role = "fish" },
 	{ P .. "beach_shower_01a", "Outdoor-Dusche", hidden = true, gone = true }, -- 55
-	{ P .. "coolbox_01a", "Kühlbox", role = "fridge", own = true }, -- the game itself opens this one when it has put something in; else we do
+	{ P .. "coolbox_04b", "Kühlbox", role = "fridge" }, -- open, bottles on ice; the game itself hands out a Patriot beer here, so there is nothing of ours at it
 	{ P .. "torch_tiki_01a", "Tiki-Fackel" },
 	{ P .. "parasol_03a_lights", "Sonnenschirm mit Lichtern" }, -- up to version 20 an awning on the wall
 	{ P .. "towels_hanging_01b", "Handtücher" },
@@ -99,12 +99,13 @@ local FURN = {
 	{ P .. "weight_bell_01c", "Kettlebell" },
 	{ P .. "dumbbell_01a", "Kurzhantel" },
 	{ P .. "weight_bell_01e", "Kettlebell" }, -- 90
+	{ P .. "coolbox_01a", "eCola-Kühlbox", role = "fridge" }, -- the same without alcohol: here the game hands out an eCola
 }
 -- What you buy for the camp, one by one; it then counts for every camper. The order is stored in saves: only ever add at
 -- the end. A long list gets a second page. Furniture that is in none of them (fires, chairs, wood) is free.
 -- note: said on its page as well, so that nobody expects more than there is.
 local EXT = {
-	{ name = "Kühlbox", price = 250, has = { 56, 23, 24, 25, 26 } },
+	{ name = "Kühlbox", price = 250, has = { 56, 91, 23, 24, 25, 26 } },
 	{ name = "Kleiderschrank", price = 600, has = { 31, 32, 33 } },
 	{ name = "Waffenschrank", price = 2500, has = { 27, 28, 29, 30 } },
 	{ name = "Angelset", price = 600, has = { 54, 52, 53, 83, 80, 81, 82 } },
@@ -130,7 +131,7 @@ local OUT = math.pi / 2
 -- any on the left, at -0.6 to 0.3 and at 1.4 to 2.3). The workout corner is beside the mat.
 local CAMPS = {
 	["0x2559BA9E0E35B891"] = { -- Trotter: party camp -- vise-validate: model-hash
-		{ 56, 1.62, -1.3, -OUT }, { 27, 1.72, -2.4, OUT }, { 31, 1.65, -3.4, OUT }, { 76, 1.31, 1.35, OUT, 1.75 },
+		{ 56, 1.62, -1.3, 0 }, { 27, 1.72, -2.4, OUT }, { 31, 1.65, -3.4, OUT }, { 76, 1.31, 1.35, OUT, 1.75 },
 		{ 1, 4.3, -1.9, 0 }, { 5, 4.3, -0.2, { 4.3, -1.9 } }, { 5, 2.95, -0.9, { 4.3, -1.9 } }, { 5, 2.95, -3.0, { 4.3, -1.9 } }, { 6, 5.8, -1.0, { 4.3, -1.9 } },
 		{ 18, 4.5, 2.9, 0 }, { 13, 4.5, 2.9, OUT }, { 9, 5.4, 2.4, { 4.5, 2.4 } }, { 9, 5.4, 3.4, { 4.5, 3.4 } }, { 9, 3.6, 2.4, { 4.5, 2.4 } }, { 9, 3.6, 3.4, { 4.5, 3.4 } },
 		{ 34, 4.5, 3.3, 0, 0.75 }, { 35, 4.6, 2.5, 0, 0.75 }, { 74, 4.45, 2.9, 0, 0.75 },
@@ -145,7 +146,7 @@ local CAMPS = {
 		{ 67, 1.31, -2.3, OUT, 2.6 }, { 67, 1.31, -0.82, OUT, 2.6 }, { 67, 1.31, 0.66, OUT, 2.6 }, { 68, 1.31, -6.4, OUT, 2.6 },
 	},
 	["0x071F190F26C024CC"] = { -- Moocher: beach camp -- vise-validate: model-hash
-		{ 56, 1.65, -1.2, -OUT }, { 33, 1.65, -3.2, OUT }, { 29, 1.7, -2.3, OUT }, { 76, 1.35, 1.9, OUT, 1.75 },
+		{ 56, 1.65, -1.2, 0 }, { 33, 1.65, -3.2, OUT }, { 29, 1.7, -2.3, OUT }, { 76, 1.35, 1.9, OUT, 1.75 },
 		{ 4, 4.2, -1.4, 0 }, { 7, 3.0, -0.4, { 4.2, -1.4 } }, { 7, 4.4, 0.3, { 4.2, -1.4 } }, { 7, 5.8, -0.6, { 4.2, -1.4 } },
 		{ 18, 4.5, 3.4, 0 }, { 13, 4.5, 3.4, OUT }, { 9, 5.4, 2.9, { 4.5, 2.9 } }, { 9, 5.4, 3.9, { 4.5, 3.9 } }, { 9, 3.6, 2.9, { 4.5, 2.9 } }, { 9, 3.6, 3.9, { 4.5, 3.9 } },
 		{ 74, 4.45, 3.4, 0, 0.75 }, { 34, 4.5, 3.85, 0, 0.75 }, { 39, 4.6, 2.95, OUT, 0.75 },
@@ -159,7 +160,7 @@ local CAMPS = {
 		{ 67, 1.35, -1.9, OUT, 2.6 }, { 67, 1.35, -0.42, OUT, 2.6 }, { 67, 1.35, 1.06, OUT, 2.6 }, { 68, 1.35, -6.0, OUT, 2.6 },
 	},
 	["0x21D5061307A28EDC"] = { -- Journey: fishing camp -- vise-validate: model-hash
-		{ 56, 1.55, -2.95, -OUT }, { 28, 1.6, -1.62, OUT }, { 32, 1.7, 0.88, OUT }, { 76, 1.25, -1.9, OUT, 1.6 },
+		{ 24, 1.55, -3.15, -OUT }, { 28, 1.6, -1.62, OUT }, { 32, 1.7, 0.88, OUT }, { 76, 1.25, -1.9, OUT, 1.6 },
 		{ 4, 4.2, 0.1, 0 }, { 8, 3.0, 1.2, { 4.2, 0.1 } }, { 8, 3.0, -1.0, { 4.2, 0.1 } }, { 45, 5.9, 0.1, 0 },
 		{ 18, 4.3, -4.1, 0 }, { 12, 4.3, -4.45, OUT }, { 12, 4.3, -3.75, OUT }, -- two folding tables in a row: one alone is only 70 by 56 centimetres
 		{ 9, 5.05, -4.45, { 4.3, -4.45 } }, { 9, 5.05, -3.75, { 4.3, -3.75 } }, { 9, 3.55, -4.45, { 4.3, -4.45 } }, { 9, 3.55, -3.75, { 4.3, -3.75 } },
@@ -174,7 +175,7 @@ local CAMPS = {
 		{ 67, 1.25, -2.6, OUT, 2.5 }, { 67, 1.25, -1.12, OUT, 2.5 }, { 67, 1.25, 0.36, OUT, 2.5 }, { 79, 1.25, -2.4, OUT, 2.1 }, { 79, 1.25, -0.38, OUT, 2.1 },
 	},
 	["0x2D3AD15FD56BCBC0"] = { -- Voyager, the caravan: family camp; its doors are at 0.9 to 1.6 and at -3.2 to -2.5 -- vise-validate: model-hash
-		{ 56, 1.6, 0.1, -OUT }, { 30, 1.6, -1.0, OUT }, { 31, 1.6, -1.8, OUT }, { 76, 1.25, -1.3, OUT, 1.75 },
+		{ 56, 1.6, 0.1, 0 }, { 30, 1.6, -1.0, OUT }, { 31, 1.6, -1.8, OUT }, { 76, 1.25, -1.3, OUT, 1.75 },
 		{ 18, 4.1, -3.9, 0 }, { 13, 4.1, -3.9, 0 }, { 9, 4.1, -2.9, { 4.1, -3.9 } }, { 9, 4.1, -4.9, { 4.1, -3.9 } },
 		{ 34, 4.4, -3.9, 0, 0.75 }, { 37, 3.7, -3.9, 0, 0.75 }, { 74, 4.05, -3.85, 0, 0.75 },
 		{ 1, 4.6, 0.6, 0 }, { 8, 4.6, 2.2, { 4.6, 0.6 } }, { 7, 6.2, 0.9, { 4.6, 0.6 } }, { 7, 3.1, 0.2, { 4.6, 0.6 } },

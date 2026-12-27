@@ -15,6 +15,8 @@ local TAKE, A_THING = 2, 2
 local BEHIND_M = 0.30 -- the drink hangs so far behind the words, inside the fridge, until the hand has it
 local NEAR_M, FIND_M = 2.2, 1.0
 local COMES_S, HANGS_S, TAKEN_S, REST_S = 3.0, 0.15, 5.0, 1.5 -- it appears; it hangs; it is in the hand (1.0 s on the veranda); what is left goes
+local GONE_S, AGAIN_S = 1.5, 0.3 -- the list is shut by somebody else; after stocking up it opens again
+local ACCEPT, CANCEL = vise.joaat("INPUT_GAME_MENU_ACCEPT"), vise.joaat("INPUT_GAME_MENU_CANCEL")
 local TRIES = 2 -- so often it may go wrong, then it is the old menu for good
 local NONE = string.rep("\0", 16)
 
@@ -27,6 +29,15 @@ return function(api: any): any
 	local now: any = nil -- { state, t, ped, v, at = { x, y, z }, fill, one, obj, before, held }
 	local rest: { any } = {} -- what may still hang there after it was taken: { obj, t }
 	local wrong = 0
+	-- The row the game itself has marked: 1 for the first, 0 while there is no list, nil without the plugin (besitz.asi from 1.5.0).
+	-- VISE's helper counts the presses instead and misses quick ones and the mouse wheel: then you got the water, whatever you chose.
+	local marked: number? = nil
+	vise.events.on("camp_life:list_say", function(p: any) marked = if type(p) == "table" and type(p.row) == "number" then p.row else nil end)
+	local function game_row(): number?
+		marked = nil
+		pcall(vise.events.emit, "camp_life:list", {})
+		return marked
+	end
 
 	function M.on(): boolean return now ~= nil end
 	local function drop(obj: string)
@@ -53,6 +64,23 @@ return function(api: any): any
 	end
 	local function preview(item: number?) -- what it would do to you, on the bars at the map, as the game's fridge shows it
 		if item then try("HUD::_SET_ITEM_EFFECTS_PREVIEW", "u32->", item) else try("HUD::_STOP_EFFECTS_PREVIEW", "->") end
+	end
+
+	local function is_down(button: number): boolean return try("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, button) == true end
+	-- What was done with the list: "picked", "back" or nothing, and the row that is marked.
+	local function choice(n: any): (string?, number?)
+		local row = game_row()
+		if not row then
+			local event, at = List.update()
+			return event, at or List.highlighted()
+		end
+		if row > 0 then n.row, n.t = row, 0 elseif n.t > GONE_S then return "back", n.row end
+		local ok, no = is_down(ACCEPT), is_down(CANCEL)
+		local picked, back = ok and not n.ok, no and not n.no
+		n.ok, n.no = ok, no
+		if row == 0 or not (picked or back) then return nil, n.row end
+		List.close()
+		return if picked then "picked" else "back", row
 	end
 
 	-- Over, whatever happened: the list is gone, the drink nobody took too, and you are free.
@@ -89,7 +117,8 @@ return function(api: any): any
 			log("fridge: no list: " .. tostring(if ok then why else opened))
 			return false
 		end
-		now = { state = "choosing", t = 0, ped = api.me(), v = v, at = s.at or { s.dx + (if s.dx < 0 then -BEHIND_M else BEHIND_M), s.dy, s.dz }, fill = api.fill_drinks }
+		-- ok, no: a button that is down now is no press until it was let go
+		now = { state = "choosing", t = 0, ped = api.me(), v = v, s = s, ok = true, no = true, at = s.at or { s.dx + (if s.dx < 0 then -BEHIND_M else BEHIND_M), s.dy, s.dz }, fill = api.fill_drinks }
 		api.set_busy(true)
 		return true
 	end
@@ -97,8 +126,9 @@ return function(api: any): any
 	local function pick(n: any, row: number)
 		n.one = DRINKS[row]
 		if not n.one then
-			over("stocking up")
+			log("fridge: stocking up")
 			if n.fill then api.safe("fridge", n.fill) end
+			n.state, n.t = "again", 0 -- and the list comes back, without that row: so you see that it is done, and nothing is taken yet
 			return
 		end
 		preview(nil)
@@ -149,15 +179,19 @@ return function(api: any): any
 		if dist(px, py, pz, x, y, z) > NEAR_M then over("too far away") return end
 		if api.wanted() then over("the police is after you") return end
 		if n.state == "choosing" then
-			local ok, event, row = pcall(List.update)
+			local ok, event, row = pcall(choice, n)
 			if not ok then failed("the list broke: " .. tostring(event)) return end
-			if event == "picked" then pick(n, row)
+			if event == "picked" then pick(n, row :: number)
 			elseif event == "back" then over("nothing taken")
 			else
-				local at = DRINKS[List.highlighted()]
+				local at = DRINKS[row or 0]
 				local item = if at then at.item else nil
 				if item ~= n.shown then n.shown = item preview(item) end
 			end
+		elseif n.state == "again" then
+			if n.t < AGAIN_S then return end
+			over("stocked up")
+			if api.open_fridge then api.open_fridge(n.v, n.s) end
 		elseif n.state == "coming" then
 			n.obj = there(n, n.before)
 			if n.obj then hang(n) elseif n.t > COMES_S then failed("the drink does not appear") end

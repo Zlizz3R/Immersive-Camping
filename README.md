@@ -7,6 +7,7 @@ Walk into the game's campers, sleep in them, change your clothes, and put up a c
 
 [![Download](https://img.shields.io/github/v/release/Zlizz3R/Immersive-Camping?label=download&color=3ddc84&cacheSeconds=3600)](https://github.com/Zlizz3R/Immersive-Camping/releases/latest)
 ![Game](https://img.shields.io/badge/GTA%20VI-1.0.2.1-ff7a59)
+![Tequila](https://img.shields.io/badge/Tequila-0.7.2-8a93a6)
 ![VODKA](https://img.shields.io/badge/VODKA-0.9.1-8a93a6)
 ![VISE](https://img.shields.io/badge/VISE-0.9.0%20or%20newer-8a93a6)
 [![License: MIT](https://img.shields.io/badge/license-MIT-3ddc84)](LICENSE)
@@ -24,13 +25,15 @@ It works with the four campers of the game: **Osprey Journey**, **Willard Mooche
 - **The game's own bed.** Lie down, set the alarm for morning, noon or evening, sleep, wake up rested. Sleeping saves the game.
 - **The game's own wardrobe,** as in a safehouse.
 - **Get up from the wheel** of a parked Moocher or Trotter and stay inside.
+- **Take it to the workshop.** Pay 'n' Spray and the tuning shops let the Journey, the Moocher and the Trotter in, with the game's own menus and prices. Paint and parts stay.
 - **It stays where you park it,** also after you load the game: every camper you buy and the last ones you used.
 
 **Beside the camper**
 - **Set up a camp** on the left or the right: fire, chairs and string lights are free, 14 extensions come from a catalog on the table, from the cooler to the workout corner.
 - **Use what stands there:** clothes, gun case, two real fishing rods, a camp shower, a yoga mat that fills your focus, kettlebells with the game's own workout, diving gear.
+- **Spend a night in the tent.** Lie down by lantern light, watch the sky pass over it and wake up inside.
 - **Arrange it from above** with the mouse: turn things, lift them, put them on tables. Save up to eight layouts for each camper.
-- **Animals.** Take in up to four from the shelters of Leonida: dogs, eleven kinds of cats, strays and wild ones, even a black bear or a panther. They live at your camp. Look at one as you look at people in the game, and you can praise it, scold it or take it along.
+- **Animals.** Take in up to four from the shelters of Leonida: dogs, eleven kinds of cats, strays and wild ones, even a black bear or a panther. They live at your camp. Look at one as you look at people in the game, and you can pet it, praise it, scold it or take it along.
 - **Set them on somebody.** With a big dog, a panther or a bear beside you, look at a person and send it.
 - **They remember how you treat them.** Praise brings an animal closer to you, scolding and violence drive it away.
 
@@ -41,7 +44,7 @@ It works with the four campers of the game: **Osprey Journey**, **Willard Mooche
 - **In the city** passers-by stop at your door. Not all of them are happy about it.
 - **An app on your phone:** a map of where camping is allowed, 27 spots with reviews, the weather for tonight, your campers, a dealer who delivers, your travel journal and 16 badges.
 
-There are no hotkeys to learn. Everything uses the game's own buttons and follows your bindings. The mod speaks English, and German if your game does. It never goes online.
+There are no hotkeys to learn. Everything uses the game's own buttons and follows your bindings. The mod speaks English, and German if your game does. It goes online for one thing only: [updates](#updates).
 
 ## Pictures
 
@@ -55,23 +58,34 @@ There are no hotkeys to learn. Everything uses the game's own buttons and follow
 ## Install
 
 1. **Close the game.**
-2. **[Download the latest release](https://github.com/Zlizz3R/Immersive-Camping/releases/latest)** (`Immersive-Camping-1.0.0.zip`) and unpack it.
-3. Press <kbd>Win</kbd>+<kbd>R</kbd>, type `%LOCALAPPDATA%\VODKA` and press Enter. It is the folder with `vodka.exe` in it.
+2. **[Download the latest release](https://github.com/Zlizz3R/Immersive-Camping/releases/latest)** (`Immersive-Camping-1.0.1.zip`) and unpack it.
+3. **Open the folder of your launcher:**
+   - **Tequila:** the folder with `tequila.exe` in it. With ViceLauncher that is `ports\recompdev-tequila\app` inside ViceLauncher's folder.
+   - **VODKA:** press <kbd>Win</kbd>+<kbd>R</kbd>, type `%LOCALAPPDATA%\VODKA` and press Enter. It is the folder with `vodka.exe` in it.
 4. **Copy the two folders `scripts` and `plugins`** from the download into it. Windows adds the files to the folders you already have.
 5. **Start the game.**
 
-You need **GTA VI 1.0.2.1**, **VODKA** (tested with 0.9.1) and **[VISE](https://github.com/letilav0/VISE) 0.9.0 or newer** (tested with 0.9.10).
+You need **GTA VI 1.0.2.1**, **[VISE](https://github.com/letilav0/VISE) 0.9.0 or newer** (tested with 0.9.10) and a launcher that runs it. This version was tested with **Tequila** 0.7.2 (ViceLauncher), the one before also with **VODKA** 0.9.1.
 
 **The first camp:** find a camper, or buy one from the dealer in the phone app (second page of the home screen) or at Paradise RV Park. Park it, walk to its back and choose *Set up camp*.
 
-**Remove it:** delete `scripts\immersive_camping.luau`, `scripts\camp_life_voices`, everything in `scripts\lib` that begins with `camp_life`, and `plugins\besitz.asi`. Your saves still load, the game ignores what the mod kept in them.
+**Remove it:** delete `scripts\immersive_camping.luau`, `scripts\camp_life_voices`, everything in `scripts\lib` that begins with `camp_life`, `plugins\besitz.asi`, `plugins\immersive-camping-update.asi` and the folder `immersive-camping-update`. Your saves still load, the game ignores what the mod kept in them.
+
+## Updates
+
+From version 1.0.1 on the mod updates itself, if you want it to. Open the camping catalog on the table of your camp: when there is a newer version, it is the first page. Press *Install*, and it is there from the next start of the game.
+
+- It asks this page on GitHub only when you open the catalog, and sends nothing about you or your game.
+- Only files that changed are loaded, and each is checked. The old ones are kept in `immersive-camping-update\old`.
+- You don't want it? Delete `plugins\immersive-camping-update.asi`. Everything else works as before.
+
+Coming from 1.0.0? Install this version once by hand, as above.
 
 ## Good to know
 
 - **Not together with mods that do the same thing,** such as *Working Campers* or *Sleeping Around – RV Camper*. Every door and bed would answer twice. Remove the other one first.
 - **The Voyager needs a tow car with a hitch.** The *Caracara 4x4* has one. Many other pickups don't.
-- **Paint and parts** of a parked camper are only kept with *Real Garages VI* installed. Without it the camper has a standard paint after loading.
-- **What is `besitz.asi`?** (German for *ownership*.) A small plugin that lets the script play the game's own bed scene, open the wardrobe, use the workout and take a sold camper away again. Without it the mod still runs: you lie down in a simpler way and keep five outfits of your own.
+- **What is `besitz.asi`?** (German for *ownership*.) A small plugin that lets the script play the game's own bed scene, open the wardrobe, use the workout, drive a camper into a workshop and take a sold one away again. Without it the mod still runs: you lie down in a simpler way and keep five outfits of your own.
 - **Files are called `camp_life`** inside because that was the working title. It is the right mod.
 
 ### Known issues
@@ -79,15 +93,11 @@ You need **GTA VI 1.0.2.1**, **VODKA** (tested with 0.9.1) and **[VISE](https://
 These are known, you don't need to report them:
 
 - Meditating on the yoga mat does not work properly yet. If you seem to be stuck, wait: your character gets up again after about a minute.
-- Stroking one of your animals plays no animation.
-- The cooler at the camp shows two prompts at once: the game's own for a drink, and the menu of the mod.
-- The pillows are not quite in the right place when you lie in bed.
 - A fishing rod you put back jumps into the stand instead of being placed there.
-- Sleeping in the tent only moves the time forward, without the game's sleep scene, and you wake up standing outside.
 
 ### Known limits
 
-- You can't stand up inside the **Journey**. You get in by the side door, sit down in one of its armchairs, rest there or sleep on the mattress in the back. It has no wardrobe and no fridge.
+- The **Journey** is small: you walk about in it, sit down in its armchairs and sleep on the mattress in the back, but on the mattress you go bent. It has no wardrobe and no fridge.
 - On a 4:3 screen the row of button hints is cut off while you arrange the camp.
 
 ### Not fully tested yet
@@ -97,9 +107,9 @@ These are in the mod and pass their tests outside the game, but I have not seen 
 - the police showing up at a camp in the city
 - a trailer with a boat or bike on it that is still loaded after you load the game
 - playing with a controller
-- larp-more-better or any other launcher than VODKA
+- larp-more-better or any other launcher than Tequila and VODKA
 
-If something is odd, [open an issue](https://github.com/Zlizz3R/Immersive-Camping/issues) and attach the lines with `[camp-life]` and `[besitz]` from `vise.log` in the VODKA folder. The whole file can contain your Windows user name.
+If something is odd, [open an issue](https://github.com/Zlizz3R/Immersive-Camping/issues) and attach the lines with `[camp-life]`, `[besitz]` and `[camping-update]` from `vise.log` in the folder of your launcher. The whole file can contain your Windows user name.
 
 ## Credits
 
@@ -113,4 +123,4 @@ If something is odd, [open an issue](https://github.com/Zlizz3R/Immersive-Campin
 
 The details are in [CREDITS.md](CREDITS.md). Free and open source under the [MIT license](LICENSE).
 The code was written with AI (Claude) and tested by me in the game.
-Not affiliated with Rockstar Games, VODKA or VISE.
+Not affiliated with Rockstar Games, ViceLauncher, VODKA or VISE.

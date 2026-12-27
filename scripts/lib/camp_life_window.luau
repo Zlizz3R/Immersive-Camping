@@ -129,8 +129,7 @@ return function(api: any): any
 			parent = if again then old.parent else old })
 	end
 	-- pages: { heading, words, what the button says, what it does, tag = a price or the like }. paper: looks like a book.
-	-- first: the page it opens at; opened by a page of the same book it takes that one's place. turned: told the page whenever you leaf.
-	function M.book(pages: { any }, paper: boolean?, first: number?, turned: ((number) -> ())?)
+	local function leaves(pages: { any }): { any }
 		local list = {}
 		for _, p in pages do -- a page with too many letters becomes two
 			local part, n = {}, 0
@@ -147,10 +146,23 @@ return function(api: any): any
 			end
 			done(true)
 		end
+		return list
+	end
+	-- first: the page it opens at; opened by a page of the same book it takes that one's place. turned: told the page whenever you leaf.
+	function M.book(pages: { any }, paper: boolean?, first: number?, turned: ((number) -> ())?): any
+		local list = leaves(pages)
 		local parent = from
 		if first and parent and parent.kind == "book" then parent = parent.parent end
-		open({ kind = "book", pages = list, i = math.clamp(first or 1, 1, #list), paper = paper == true, parent = parent, turned = turned })
+		local v = { kind = "book", pages = list, i = math.clamp(first or 1, 1, #list), paper = paper == true, parent = parent, turned = turned }
+		open(v)
+		return v
 	end
+	-- While it is open: other pages, and which one is shown.
+	function M.rewrite(v: any, pages: { any }, i: number)
+		v.pages = leaves(pages)
+		v.i = math.clamp(i, 1, #v.pages)
+	end
+	function M.shows(v: any): boolean return v ~= nil and view == v end
 	-- tabs: { name, items = { { name, look, fn, ones = the ones there are of it, or what makes that list } } }
 	-- one: { line, place, text, tag = its price, called = its name, picture = { file, u1, v1, u2, v2 } }; fn gets the one that was chosen.
 	-- Every single one has a row of its own, by its name; what they are stands beside the first of them.

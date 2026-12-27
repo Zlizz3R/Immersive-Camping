@@ -27,7 +27,7 @@ Places (camp_life_places.luau, camp_life_city.luau, camp_life_karte.png)
 Coats of the dogs and cats (camp_life_coats.luau)
   The game's numbers for most of them were first read in the list of the mod "Homestead". The photos are my own.
 
-Plugin (plugins\besitz.asi)
+Plugins (plugins\besitz.asi, plugins\immersive-camping-update.asi)
   Built with the SDK headers of VISE by letilav0, https://github.com/letilav0/VISE, under this license:
 
   MIT License

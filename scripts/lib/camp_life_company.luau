@@ -186,7 +186,8 @@ return function(api: any): any
 	end
 	-- Every tick: what fades, and the coats that have come.
 	function M.fades(dt: number)
-		Pets.frame()
+		tick_job(dt) -- not every half second: a wild animal nobody lays claim to is gone again before that (measured on 27 December)
+		Pets.frame(dt)
 		if M.petmenu then M.petmenu.tick(dt) end
 		Guests.frame(dt)
 		for i = #fades, 1, -1 do
@@ -860,7 +861,7 @@ return function(api: any): any
 			end
 		end
 	end
-	function M.tick(dt: number) tick_job(dt) tick_pets(dt) tick_visit(dt) Guests.tick(dt) api.rangers.tick(dt, ours) end
+	function M.tick(dt: number) tick_pets(dt) tick_visit(dt) Guests.tick(dt) api.rangers.tick(dt, ours) end
 	-- Everything away: another save, or the script ends.
 	function M.clear()
 		for _, l in live do delete(l.h) end

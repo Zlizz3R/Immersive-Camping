@@ -11,6 +11,8 @@
 // Found by watching the game; that it works in a camper was first shown by sjackp's "Sleeping Around - RV Camper".
 // And a fourth: the game offers its kettlebell workout at any kettlebell, also at one a mod has put there, but its script then
 // asks for the kettlebell among the things of the map, does not find it and gives up. It is told which one is meant.
+// And a fifth: a workshop lets a camper in. Before the gate opens, the game asks whether the vehicle carries a certain tag; all four
+// campers do, and the gate stays shut. For them, and for this one question, the answer is no. Everything behind the gate is the game's.
 // For version 1.0.2.1 only.
 #include <vise.hpp>
 #ifndef NOMINMAX
@@ -162,6 +164,32 @@ void VISE_CALL on_subtitles(void*, vise_str_view_t, vise_str_view_t)
         if (std::memcmp(f, kSubtitlesStart, sizeof kSubtitlesStart) == 0) on = reinterpret_cast<bool (*)()>(g_base + kSubtitles)() ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { on = -1; }
     if (on >= 0) (void)g_host.emit_event("camp_life:subtitles_say", on ? "{\"on\":1}" : "{\"on\":0}");
+}
+
+// ---- the list ----------------------------------------------------------------------------------------------------------------
+// Which row of the game's list menu (a fridge, a cupboard) is marked, no command says; a script has to count the presses, and a
+// quick one or a turn of the mouse wheel it does not see. "camp_life:list" is answered at once by "camp_life:list_say"
+// { row = 1 for the first, 0 while no list is open }. Read only.
+
+constexpr std::uint64_t kList = 0x074F8AE8;       // where the game keeps the menu
+constexpr int kListRow = 0x154, kListRows = 0x16C; // the marked row and how many there are; two empty ones stand before and two after them
+constexpr std::uint64_t kListGet = 0x004C2BA0, kListMark = 0x023AE515; // the code these were read from
+constexpr unsigned char kListGetIs[] = {0x48, 0x8B, 0x05, 0x41, 0x5F, 0x03, 0x07, 0xC3}, kListMarkIs[] = {0x39, 0xBE, 0x24, 0x01, 0x00, 0x00};
+void VISE_CALL on_list(void*, vise_str_view_t, vise_str_view_t)
+{
+    int row = -1;
+    __try {
+        if (std::memcmp(reinterpret_cast<const void*>(g_base + kListGet), kListGetIs, sizeof kListGetIs) == 0
+            && std::memcmp(reinterpret_cast<const void*>(g_base + kListMark), kListMarkIs, sizeof kListMarkIs) == 0) {
+            const auto* const menu = *reinterpret_cast<const std::uint8_t* const*>(g_base + kList);
+            const int at = menu ? *reinterpret_cast<const std::int32_t*>(menu + kListRow) - 2 : -1;
+            const int rows = menu ? *reinterpret_cast<const std::int32_t*>(menu + kListRows) - 4 : 0;
+            row = at >= 0 && at < rows ? at + 1 : 0;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) { row = -1; }
+    char out[32];
+    std::snprintf(out, sizeof out, "{\"row\":%d}", row);
+    if (row >= 0) (void)g_host.emit_event("camp_life:list_say", out);
 }
 
 // ---- wardrobe ---------------------------------------------------------------------------------------------------------------
@@ -360,6 +388,38 @@ std::uint64_t on_unpin(std::uint32_t id)
     b[0] = b[1] = 0;
     return 0;
 }
+
+// ---- the workshop -----------------------------------------------------------------------------------------------------------
+
+constexpr std::uint64_t kAnyTag = 0x04A80E20; // VEHICLE::_DOES_VEHICLE_HAVE_ANY_TAG(vehicle, list), as the scripts call it
+constexpr std::uint8_t kAnyTagStart[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x83, 0x79, 0x10, 0x00};
+constexpr std::uint64_t kModel = 0x03C0A460;  // ENTITY::GET_ENTITY_MODEL
+constexpr std::uint32_t kKeptOut = 0xD21F1E31; // the tag; its name is not known
+constexpr std::uint64_t kCampers[] = {0x21D5061307A28EDC, 0x071F190F26C024CC, 0x2D3AD15FD56BCBC0, 0x2559BA9E0E35B891}; // Journey, Moocher, Voyager, Trotter
+struct Tags { void* kind; std::uint32_t count, room; std::uint64_t a, b; void* c; std::uint32_t first; }; // a script's list
+static_assert(offsetof(Tags, first) == 0x28);
+using AnyTag = void(Ctx*);
+AnyTag* g_any_tag = nullptr;
+bool asks_for_it(const Ctx* c)
+{
+    __try {
+        if (c->argc < 0) return false; // the game only wants to know the command's name
+        const auto* const l = reinterpret_cast<const Tags*>(c->args[2]);
+        return l && l->count == 1 && l->first == kKeptOut;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+void on_any_tag(Ctx* c)
+{
+    const bool it = asks_for_it(c);
+    std::uint64_t who[4] = {it ? c->args[0] : 0, it ? c->args[1] : 0}, model[4]{}; // the answer may lie where the question was
+    g_any_tag(c);
+    if (!it || !c->result[0]) return;
+    Ctx m{who, model, 2, 1};
+    if (!call(kModel, &m) || std::find(std::begin(kCampers), std::end(kCampers), model[0]) == std::end(kCampers)) return;
+    c->result[0] = 0;
+    static std::uint64_t said = 0;
+    if (said != who[1]) { said = who[1]; g_host.log(VISE_LOG_INFO, "[besitz] a camper may into the workshop"); }
+}
 } // namespace
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
@@ -367,7 +427,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     const vise::Host api(host);
     if (const auto st = api.check(); st != VISE_OK) return st;
     if (!api.has_hooks()) return VISE_ERR_NOT_SUPPORTED;
-    if (const auto st = vise::fill_info(info, "besitz", "1.4.0", "Camp Life"); st != VISE_OK) return st;
+    if (const auto st = vise::fill_info(info, "besitz", "1.6.0", "Camp Life"); st != VISE_OK) return st;
     vise_target_image_info_v1 im{};
     im.size = sizeof im;
     if (const auto st = host->target_image(host->ctx, &im); st != VISE_OK) return st;
@@ -380,6 +440,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     (void)api.subscribe_event("camp_life:scene", &on_scene, nullptr, &scene);
     vise_handle_t subtitles{};
     (void)api.subscribe_event("camp_life:subtitles", &on_subtitles, nullptr, &subtitles);
+    vise_handle_t list{};
+    (void)api.subscribe_event("camp_life:list", &on_list, nullptr, &list);
     vise_handle_t wardrobe{};
     if (api.register_hook(kRun, &on_run, &g_run, &g_run_hook) == VISE_OK) (void)api.subscribe_event("camp_life:wardrobe", &on_wardrobe, nullptr, &wardrobe);
     else g_host.log(VISE_LOG_INFO, "[besitz] no wardrobe: another mod is in its place");
@@ -387,6 +449,8 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (api.register_hook(kPinned, &on_pinned, &g_pinned, &bells[0]) != VISE_OK || api.register_hook(kGetPinned, &on_get_pinned, &g_get_pinned, &bells[1]) != VISE_OK
         || api.register_hook(kUnpin, &on_unpin, &g_unpin, &bells[2]) != VISE_OK || api.register_hook(kPin, &on_pin, &g_pin, &bells[3]) != VISE_OK)
         g_host.log(VISE_LOG_INFO, "[besitz] no workout at a mod's kettlebell: another mod is in its place");
+    vise_handle_t shop{};
+    if (api.register_hook(kAnyTag, &on_any_tag, &g_any_tag, &shop, kAnyTagStart) != VISE_OK) g_host.log(VISE_LOG_INFO, "[besitz] no campers in the workshop: another mod is in its place");
     const auto st = api.register_hook(kClaim, &on_claim, &g_claim, &g_hook, kClaimStart);
     g_host.log(VISE_LOG_INFO, st == VISE_OK ? "[besitz] ready" : "[besitz] not possible here");
     return st;

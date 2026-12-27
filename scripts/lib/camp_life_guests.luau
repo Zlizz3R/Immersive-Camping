@@ -48,6 +48,7 @@ local SEATS: { [number]: any } = { [5] = { h = 0.46, clip = "armchair" }, [6] = 
 local CLIP = "ambient@scenarios@sit@%s@%s_a@average@base"
 local ON_SEAT, ROOT_UP, STAND_UP, FOOT_UP = "sit_bench", 0.16, 1.0, 0.10 -- the last two: the middle and the ankle above the ground
 local TALL, BENT = 0.80, 0.58 -- from the ankle to the hips: standing it is 0.88, sitting 0.53
+local SETTLE_S, DRIFT_M = 0.6, 0.03 -- sitting so long, the place is fixed; put back only when the game has moved them further than that
 -- The kinds of seat the game itself may have put on a chair.
 local SITS = { "sit_chair", "sit_armchair", "sit_armchairplastic", "sit_chair_noback", "sit_beachchair", "sit_chairmuskoka", "sit_bench_noback", "sit_bench" }
 local GROUND = "sit_ground"
@@ -480,7 +481,7 @@ return function(api: any, tools: any, T: any?): any
 		to_ground(b)
 	end
 	local function take_seat(b: any)
-		if b.tried ~= b.clip and Clips.play(b.h, b.clip, "base", { loop = true, blend_in = 0.8, blend_out = 0.8 }) ~= "unavailable" then b.tried = b.clip return end
+		if b.tried ~= b.clip and Clips.play(b.h, b.clip, "base", { loop = true, blend_in = 0.8, blend_out = 0.8, seated = true }) ~= "unavailable" then b.tried = b.clip return end
 		b.tried = nil -- the second time the other way
 		pose(b, ON_SEAT, true)
 	end
@@ -822,24 +823,35 @@ return function(api: any, tools: any, T: any?): any
 		return false
 	end
 	-- With every picture: who has a chair. The clip bends the knees where the person stands; the person comes down and back into the
-	-- chair just as far as the hips have come closer to the feet, and forward and up again the same way.
+	-- chair just as far as the hips have come closer to the feet, and forward and up again the same way. It only ever goes one way,
+	-- and once they sit the place is fixed: followed all the time, every small move of the legs moved the whole body.
 	function M.frame(dt: number)
 		for _, b in crowd do
 			local c = b.chair
 			if not c or not api.exists(b.h) then continue end
 			local x, y, z = api.pos(b.h)
+			local up = b.act == "up"
+			if up then c.fixed, c.calm = nil, 0 end
+			if c.fixed then
+				local f = c.fixed
+				if dist(x, y, z, f[1], f[2], f[3]) > DRIFT_M then try("ENTITY::_SET_ENTITY_COORDS_NO_OFFSET_DEFERRED", "h,v3,b,b,b,f32->", b.h, f[1], f[2], f[3], true, true, true, 0.0) end
+				continue
+			end
 			local foot, hx, hy, hz = height(b, FOOT), bone(b, HIPS)
-			local want = if b.act == "up" then 0 else 1
+			local want = if up then 0 else 1
 			if foot and hx and hy and hz then
 				want = math.clamp((TALL - (hz - foot)) / (TALL - BENT), 0, 1)
 				hx, hy = hx - x, hy - y -- the hips are not above the middle in every way of sitting
 				if want > 0.8 then c.sz += (math.clamp(c.z + FOOT_UP + z - foot, c.z + 0.4, c.z + 0.7) - c.sz) * math.min(1, dt * 4) end -- the feet on the ground
 			else hx, hy = 0, 0 end
+			want = if up then math.min(want, c.k) elseif want > 0.85 then 1 else math.max(want, c.k)
 			local k = c.k + (want - c.k) * math.min(1, dt * 7)
 			if math.abs(want - k) < 0.01 then k = want end
 			c.k = k
 			local top = c.z + STAND_UP + 0.03
 			local tx, ty, tz = c.x + (c.sx - hx - c.x) * k, c.y + (c.sy - hy - c.y) * k, top + (c.sz - top) * k
+			c.calm = if k > 0.9 and not up then (c.calm or 0) + dt else 0
+			if c.calm > SETTLE_S then c.fixed = { tx, ty, tz } end
 			if dist(x, y, z, tx, ty, tz) < 0.004 then continue end
 			-- with a no there the clip ends, and moved the usual way the body would drift back to where the person stood
 			try("ENTITY::_SET_ENTITY_COORDS_NO_OFFSET_DEFERRED", "h,v3,b,b,b,f32->", b.h, tx, ty, tz, true, true, true, 0.0)
