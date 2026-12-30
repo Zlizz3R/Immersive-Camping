@@ -45,16 +45,42 @@ return function(api: any): any
 	local function take_up(what: number, now: boolean)
 		try("WEAPON::SET_CURRENT_PED_WEAPON", "h,u32,b,i32,b,b,i32->", api.me(), what, now, 0, false, false, 0)
 	end
-	local function hang(h: string, item: any, slot: number)
+	local function hang(h: string, item: any, slot: number, first: any?)
 		try("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
 		item.rods[slot] = h
-		table.insert(hanging, { h = h, item = item, slot = slot, t = 0 })
+		table.insert(hanging, { h = h, item = item, slot = slot, t = 0, first = first })
 	end
 	local function attach(h: string, item: any, slot: number)
 		try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, false)
 		local p = HANG[slot]
 		try("ENTITY::ATTACH_ENTITY_TO_ENTITY", "h,h,i32,v3,v3,b,b,b,b,i32->", h, item.obj, 0, p[1], p[2], p[3], 0, p[5], p[4], false, false, false, false, 2)
 		pause = 0.5 -- asked in the same moment, the game may not know yet that it hangs there
+	end
+	-- From your hand into the stand it does not jump: it glides there, as if you put it in. first: how it lies at the beginning.
+	local GLIDE_S = 0.55
+	local function lies(h: string): any
+		local ok, rx, ry, rz = pcall(api.N, "ENTITY::GET_ENTITY_ROTATION", "h,i32->v3", h, 2)
+		if not ok or type(rx) ~= "number" then return nil end
+		local x, y, z = api.pos(h)
+		return { x, y, z, rx, ry, rz }
+	end
+	local function glide(e: any): boolean -- true: it is there
+		local k = math.clamp(e.t / GLIDE_S, 0, 1)
+		k = k * k * (3 - 2 * k)
+		local p, a = HANG[e.slot], e.first
+		local x, y, z = api.at_offset(e.item.obj, p[1], p[2], p[3])
+		local to = { x, y, z, 0, p[5], api.heading(e.item.obj) + p[4] }
+		local at = {}
+		for i = 1, 6 do
+			local d = to[i] - a[i]
+			if i > 3 then d = (d + math.pi) % (2 * math.pi) - math.pi end
+			at[i] = a[i] + d * k
+		end
+		at[3] += math.sin(k * math.pi) * 0.12 -- lifted a little on the way, over the rim of the stand
+		try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", e.h, true)
+		try("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", e.h, at[1], at[2], at[3], false, false, false, 0.0)
+		try("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", e.h, at[4], at[5], at[6], 2, true)
+		return k >= 1
 	end
 	-- One a hidden helper held is hidden itself, and once it hangs that can't be changed any more. So it stays loose, held where it
 	-- is, until it is really seen.
@@ -183,15 +209,15 @@ return function(api: any): any
 		want, want_t = before or EMPTY, 0
 		if fresh then
 			spare = nil
-			item.rods[slot] = fresh
-			attach(fresh, item, slot)
+			local first = lies(h)
+			if first then hang(fresh, item, slot, first) else item.rods[slot] = fresh attach(fresh, item, slot) end
 			try("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
 			try("ENTITY::FREEZE_ENTITY_POSITION", "h,b->", h, true)
 			try("ENTITY::SET_ENTITY_VISIBLE", "h,b->", h, false)
 			table.insert(gone, { h = h, t = 0 })
 			log("a rod is back in the stand: yours was folded, a fresh one is in its place")
 		else
-			hang(h, item, slot)
+			hang(h, item, slot, lies(h))
 			log(if small then "a rod is back in the stand, folded: no fresh one came" else "a rod is back in the stand")
 		end
 	end
@@ -245,7 +271,8 @@ return function(api: any): any
 			local e = hanging[i]
 			e.t += dt
 			if not exists(e.h) or not exists(e.item.obj) then table.remove(hanging, i) continue end
-			if not seen(e.h, e.t) then continue end
+			if e.first then if not glide(e) then continue end
+			elseif not seen(e.h, e.t) then continue end
 			attach(e.h, e.item, e.slot)
 			table.remove(hanging, i)
 		end

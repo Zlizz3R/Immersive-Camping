@@ -4,7 +4,7 @@
 
 local YOU, BELL = 0x05EC927B, 0x7951C6DC -- the game's marks on who trains and on the bell
 local HAND = "PH_R_Hand"
-local NEAR_M, GRIP_M, AWAY_M = 1.6, 0.05, 2.5
+local NEAR_M, GRIP_M, EXACT_M, AWAY_M = 1.6, 0.05, 0.006, 2.5
 
 return function(api: any): any
 	local M: any = {}
@@ -12,6 +12,7 @@ return function(api: any): any
 	local held: any = nil -- { h, ped, x, y, z, rx, ry, rz }
 	local t = 0
 	local near: string? = nil
+	local closest, lowest = nil :: number?, 0 -- how near the hand has come to the handle so far
 
 	local function marked(h: string, mark: number): boolean return try("ENTITY::_HAS_ENTITY_TAG", "h,u32->b", h, mark) == true end
 	local function turned(p: number, r: number, h: number): { number } -- the rows of the matrix, for the game's order 2
@@ -46,7 +47,13 @@ return function(api: any): any
 		local ok, hx, hy, hz = pcall(api.N, "ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", "h,i32->v3", ped, bone)
 		local x, y, z = api.pos(h)
 		-- the place in the hand is at the handle as soon as the hands are on their way to it
-		if not ok or api.dist(hx, hy, 0, x, y, 0) > GRIP_M or hz - z < 0.1 or hz - z > 0.4 then return end
+		if not ok then return end
+		local d = api.dist(hx, hy, 0, x, y, 0)
+		if d > GRIP_M or hz - z < 0.1 or hz - z > 0.4 then closest = nil return end
+		-- not at the first touch: the hand is still on its way then, and the bell would hang beside it by as much as was missing
+		local c = closest
+		if d > EXACT_M and (not c or d < c - 0.0005) and not (c and hz > lowest + 0.012) then closest, lowest = d, math.min(hz, if c then lowest else hz) return end
+		closest = nil
 		local fine, a, b, c = pcall(api.N, "ENTITY::_GET_WORLD_ROTATION_OF_ENTITY_BONE", "h,i32->v3", ped, bone)
 		local good, rx, ry, rz = pcall(api.N, "ENTITY::GET_ENTITY_ROTATION", "h,i32->v3", h, 2)
 		if not fine or not good then return end

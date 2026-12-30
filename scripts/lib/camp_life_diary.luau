@@ -78,11 +78,33 @@ return function(api: any): any
 		else text = tr("Einen eigenen Camper gekauft!") end
 		return text
 	end
-	-- What happened last, the newest first: { day, words }.
-	function M.lines(): { any }
+	-- What happened last, the newest first: { day, words }. book: without the visits that have an entry of their own there (camp_life_deeds).
+	function M.lines(book: boolean?): { any }
 		local list = {}
-		for i = #d().log, 1, -1 do table.insert(list, { d().log[i].day, line(d().log[i]) }) end
+		for i = #d().log, 1, -1 do
+			local e = d().log[i]
+			if not (book and e.kind == "v" and api.deeds and api.deeds.written(e.a, e.day)) then table.insert(list, { e.day, line(e) }) end
+		end
 		if api.pets then api.pets.lines(list) end -- what your animals did is kept with them
+		return list
+	end
+	-- For the phone: the same thing more than once on a day is one line, and the campers of a day are called by their names.
+	function M.short(): { any }
+		local list, seen = {}, {}
+		for _, l in M.lines() do
+			local text = l[2]
+			if text == tr(VISIT_WORDS[1]) and api.deeds then
+				local names = api.deeds.names(l[1])
+				if #names == 1 then text = string.format(tr("%s war am Camp."), names[1])
+				elseif #names > 1 then text = string.format(tr("%s und %s waren am Camp."), table.concat(names, ", ", 1, #names - 1), names[#names]) end
+			end
+			local key = l[1] .. text
+			if seen[key] then seen[key].n += 1 else
+				seen[key] = { l[1], text, n = 1, named = text ~= l[2] }
+				table.insert(list, seen[key])
+			end
+		end
+		for _, l in list do if l.n > 1 and not l.named then l[2] ..= string.format(" (%d ×)", l.n) end end
 		return list
 	end
 	-- The pages: the cover, what happened last, and one for every place you found.
@@ -96,13 +118,19 @@ return function(api: any): any
 			tr("Tag %d der Reise.\n\nNächte im Camper: %d\nKilometer im Camper: %d\nEntdeckte Plätze: %d von %d\nBesuch am Camp: %d Mal\n\nMit dabei: %s"),
 			s.nights + 1, s.nights, math.floor(s.km), n, #api.places, s.visits, if #pets > 0 then table.concat(pets, ", ") else tr("noch niemand")) })
 		local lines = {}
-		for _, l in M.lines() do table.insert(lines, string.format(tr("Tag %d: %s"), l[1], l[2])) end
-		for from = 1, math.max(1, #lines), 6 do
+		local all = M.lines(true)
+		for _, l in all do -- the same thing more than once on a day is one line
+			local before = lines[#lines]
+			if before and before.day == l[1] and before.text == l[2] then before.n += 1 else table.insert(lines, { day = l[1], text = l[2], n = 1 }) end
+		end
+		for i, l in lines do lines[i] = string.format(tr("Tag %d: %s"), l.day, l.text) .. (if l.n > 1 then string.format(" (%d ×)", l.n) else "") end
+		for from = 1, math.max(1, #lines), 10 do
 			local part = {}
-			for i = from, math.min(from + 5, #lines) do table.insert(part, lines[i]) end
+			for i = from, math.min(from + 9, #lines) do table.insert(part, lines[i]) end
 			table.insert(pages, { "UNTERWEGS", if #part > 0 then table.concat(part, "\n\n") else tr("Noch steht hier nichts. Die Reise fängt gerade erst an.") })
 		end
 		for _, one in api.rangers.pages() do table.insert(pages, one) end
+		if api.deeds then for _, one in api.deeds.pages() do table.insert(pages, one) end end
 		local got = {}
 		for _, k in { 5, 20, 27 } do if n >= k then table.insert(got, tr(api.rewards[k])) end end
 		if #got > 0 then table.insert(pages, { "ERREICHT", table.concat(got, "\n\n") }) end
@@ -112,7 +140,8 @@ return function(api: any): any
 				table.insert(pages, { api.upper(tr(p[1])), string.format("%s\n\n%s\n%s", tr(ABOUT[i] or ""),
 					tr(if p.site then "Campingplatz. Hier darf man offiziell stehen." else "Kein offizieller Platz. Der Ranger kommt manchmal vorbei."),
 					if nights == 0 then tr("Hier war schon das Camp, aber noch keine Nacht.") elseif nights == 1 then tr("Eine Nacht verbracht.") else string.format(tr("%d Nächte verbracht."), nights)),
-					"Ziel setzen", function() api.go_place(i) end })
+					"Ziel setzen", function() api.go_place(i) end, stamp = if p.site then "platz" else "fremd", art = if nights > 0 then "mond" else nil,
+					sketch = { string.format("camp_life_skizzen_%d.jpg", (i - 1) // 6 + 1), (i - 1) % 6 % 2 * 0.5, (i - 1) % 6 // 2 / 3, (i - 1) % 6 % 2 * 0.5 + 0.5, (i - 1) % 6 // 2 / 3 + 1 / 3 }, title = p[1] })
 			end
 		end
 		local own = #api.st().own_places
@@ -123,7 +152,7 @@ return function(api: any): any
 	-- A page: { heading, words, what its button says, what it does }
 	function M.open()
 		api.log("the diary is opened")
-		api.window.book(M.pages(), true)
+		api.window.book(M.pages(), true, nil, nil, "buch")
 	end
 	function M.clear() last = nil end
 	function M.encode(s: any): string

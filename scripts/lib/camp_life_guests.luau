@@ -1,13 +1,17 @@
--- Immersive Camping: the guests. Other campers come by, alone or two together, and each of them is somebody: a name, a voice, a past and
--- stories (camp_life_guests_lines). They look round, ask whether they may sit down, tell their stories one after the other over
--- many visits, and know places. Who likes you asks to stay, and then belongs to the camp like your animals.
--- Who was here and what has been said is in vise.storage; who lives in the camp is in the story save.
+-- Immersive Camping: the guests. Other campers come by, and each of them is somebody: a name, a voice, a past. Each has a conversation of
+-- their own (the trees of camp_life_people, run by camp_life_talk), and what comes of it is camp_life_deeds'. Afterwards they sit
+-- with you for a while, look round and say something about what is there. Some come again, some bring their partner then, and some
+-- ask to stay; those belong to the camp like your animals.
+-- Who was here and what has been said by the way is in vise.storage; how you parted and who lives in the camp is in the story save.
 local tr = require("camp_life_text")
 local BLOB = "Camp Life Guests"
 local STAY_MAX, STAY_DAYS = 2, { 6, 10 } -- people living in the camp, at the most; after so many days they move on
 local HUSH, HUSH_STAY = { 25, 60 }, { 75, 170 } -- seconds between two things said unasked: by visitors, by those who live here
 local PATIENCE, LONGEST = 130, 900 -- how long they stay when nothing happens, and in any case
-local TWO, LIKES = 0.35, 6 -- how often two come together; how much somebody has to like you before they ask to stay
+local AGAIN = 0.45 -- how often somebody comes again who has something to tell you, while there are new ones
+local FORGET_DAYS = 20 -- after that somebody you fell out with gives you another chance
+local AFTER = 75 -- so long they stay when all is said
+local AT_ONCE = { angry = true, steal = true, ranger = true, errand = true, owed = true, moveout = true } -- after these they go right away
 local LOST_M = 12 -- further away than this you are not listening
 local NONE, NONE8 = string.rep("\0", 16), string.rep("\0", 8)
 
@@ -56,9 +60,9 @@ local Clips = require("camp_life_clips")
 local HIPS, FOOT = vise.joaat("SKEL_Pelvis"), vise.joaat("SKEL_L_Foot")
 local FACE, FACE_AT = "TASK::TASK_TURN_PED_TO_FACE_ENTITY", "TASK::TASK_TURN_PED_TO_FACE_COORD"
 
--- VISE takes no file above 256 KB: the rest of the people are in more files, as many as T.more has.
-local MORE = { function() return require("camp_life_guests_lines_2") end, function() return require("camp_life_guests_lines_3") end,
-	function() return require("camp_life_guests_lines_4") end, function() return require("camp_life_guests_lines_5") end, function() return require("camp_life_guests_lines_6") end }
+-- VISE takes no file above 256 KB: the rest of the people are in more files, as many as T.more says.
+local MORE = { function() return require("camp_life_people_2") end, function() return require("camp_life_people_3") end,
+	function() return require("camp_life_people_4") end, function() return require("camp_life_people_5") end, function() return require("camp_life_people_6") end }
 
 -- tools: what camp_life_company does for its visitors: make, making, walk, roam, delete, fade, let_go, dead, closest, real; pets: the
 -- animals in the camp; official: somebody else is here to talk to you, a ranger, the police or a passer-by.
@@ -67,16 +71,15 @@ return function(api: any, tools: any, T: any?): any
 	local M: any = { heads = false }
 	local try, dist, log = api.try, api.dist, api.log
 	if T == nil then
-		local ok, got = pcall(require, "camp_life_guests_lines")
+		local ok, got = pcall(require, "camp_life_people")
 		if ok then T = got end
 	end
 	local people: { [string]: any } = {}
-	local units: { any } = {} -- who comes together: { ids, talks }
+	local order: { string } = {}
 	local crowd: { any } = {} -- everybody of ours who is in the world: { id, p, h, g, k, act, t, ... }
-	local cur: any = nil -- the visit: { ids, talks, list, have, tries, t, pat, here, may_sit, ask, stay, ... }
+	local cur: any = nil -- the visit: { ids, from, list, have, tries, t, pat, here, may_sit, stay, ... }
 	local stays: { any } = {} -- those who live in the camp, the same with day and days
 	local clothes: { any } = {}
-	local telling: any = nil -- who is in the middle of a story
 	local gen: number? = nil
 	local hush = 0
 
@@ -85,21 +88,15 @@ return function(api: any, tools: any, T: any?): any
 		return if type(l) == "table" then l else {}
 	end
 	if type(T) == "table" and type(T.people) == "table" then
-		local paired: { [string]: boolean } = {}
 		local all = table.clone(T.people)
-		for i, name in if type(T.more) == "table" then T.more else {} do
+		for i = 1, tonumber(T.more) or 0 do
 			local ok, part = pcall(MORE[i])
-			if ok and type(part) == "table" then for _, p in part do table.insert(all, p) end else log("guests: " .. tostring(name) .. " is missing") end
+			if ok and type(part) == "table" then for _, p in part do table.insert(all, p) end else log("guests: file " .. i + 1 .. " is missing") end
 		end
-		for _, p in all do if type(p) == "table" and type(p.id) == "string" and type(p.lines) == "table" and #lines_of(p, "hello") > 0 then people[p.id] = p end end
-		for _, two in if type(T.pairs) == "table" then T.pairs else {} do
-			if people[two.a] and people[two.b] then
-				table.insert(units, { ids = { two.a, two.b }, talks = if type(two.talks) == "table" then two.talks else {} })
-				paired[two.a], paired[two.b] = true, true
-			end
+		for _, p in all do
+			if type(p) == "table" and type(p.id) == "string" and type(p.lines) == "table" and type(p.tree) == "table" and not people[p.id] then people[p.id] = p table.insert(order, p.id) end
 		end
-		for _, p in all do if type(p) == "table" and people[p.id] == p and not paired[p.id] then table.insert(units, { ids = { p.id }, talks = {} }) end end
-		if log then log(string.format("guests: %d to come, alone or two together", #units)) end
+		if log then log(string.format("guests: %d to come", #order)) end
 	end
 
 	-- ---- what is remembered ---------------------------------------------------------------------------------------------------
@@ -174,10 +171,6 @@ return function(api: any, tools: any, T: any?): any
 		if not all[key] then all[key] = {} end
 		return all[key]
 	end
-	local function like(g: any, n: number)
-		for _, id in g.ids do local r = rec(id) r.like = math.clamp(r.like + n, 0, 40) end
-		dirty = true
-	end
 	local function today(): number
 		local y, m, d = try("CLOCK::GET_CLOCK_YEAR", "->i32"), try("CLOCK::GET_CLOCK_MONTH", "->i32"), try("CLOCK::GET_CLOCK_DAY_OF_MONTH", "->i32")
 		return if y and m and d then (y * 12 + m) * 31 + d else 0
@@ -189,27 +182,42 @@ return function(api: any, tools: any, T: any?): any
 		for _, g in stays do if table.find(g.ids, id) then return true end end
 		return false
 	end
-	local function visits(u: any): number local r = memory().p[u.ids[1]] return if r then r.n else 0 end
-	-- Whose turn it is: one of those who were here least often; when it starts over, not one of the last few again. nil: there is
-	-- nobody, then the old visitors come.
+	-- Whose turn it is: { ids, from = the place in their conversation it begins at }. First those who never talked to you to the end, in
+	-- between those who have something to tell you; then whoever parted from you as a friend, the longest ago first, from the beginning.
 	function M.pick(): any
-		local can, low, last = {}, math.huge, memory().last
-		for _, u in units do
-			local free = true
-			for _, id in u.ids do if lives_here(id) then free = false end end
-			if free then low = math.min(low, visits(u)) table.insert(can, u) end
+		local new, low, again, old = {}, math.huge, {}, {}
+		local last = memory().last
+		for _, id in order do
+			if lives_here(id) then continue end
+			local state = api.deeds.state(id)
+			if people[id].only == "evening" and state ~= "again" and api.hour() < 17 and api.hour() > 3 then continue end
+			if state == "new" then
+				local r = memory().p[id]
+				local n = if r then r.n else 0
+				if n < low then low, new = n, {} end
+				if n == low then table.insert(new, id) end
+			elseif state == "again" then table.insert(again, id)
+			elseif state ~= "wait" then
+				local o = api.deeds.out(id)
+				if o.kind ~= "hurt" and not (state == "never" and today() < o.day + FORGET_DAYS) then table.insert(old, { id, o.day }) end
+			end
+		end
+		if #again > 0 and (#new == 0 or math.random() < AGAIN) then
+			local id = again[math.random(#again)]
+			local n = people[id].tree.nodes[api.deeds.out(id).node] or {}
+			local ids = { id }
+			if n.with and people[n.with] and not lives_here(n.with) then table.insert(ids, n.with) end
+			return { ids = ids, from = n.next }
 		end
 		for _, late in { false, true } do
-			local ones, twos = {}, {}
-			for _, u in can do
-				if visits(u) == low and (late or not table.find(last, u.ids[1])) then table.insert(if #u.ids > 1 then twos else ones, u) end
-			end
-			if #ones + #twos > 0 then
-				local from = if #ones == 0 or #twos > 0 and math.random() < TWO then twos else ones
-				return from[math.random(#from)]
-			end
+			local can = {}
+			for _, id in new do if late or not table.find(last, id) then table.insert(can, id) end end
+			if #can > 0 then return { ids = { can[math.random(#can)] } } end
 		end
-		return nil
+		table.sort(old, function(a, b) return a[2] < b[2] or a[2] == b[2] and a[1] < b[1] end)
+		if #old == 0 then return nil end
+		local id = old[math.random(math.min(3, #old))][1]
+		return { ids = { id }, over = true } -- over: what was before is forgotten once they are here
 	end
 	-- Always the same one for the same person, and another one than their partner's.
 	function M.model(id: string, other: string?): string
@@ -250,8 +258,8 @@ return function(api: any, tools: any, T: any?): any
 		end
 	end
 
-	local function party(ids: { string }, talks: any): any
-		return { ids = ids, talks = talks, list = {}, have = {}, tries = {}, t = 0, pat = PATIENCE, tales = 0 }
+	local function party(ids: { string }): any
+		return { ids = ids, list = {}, have = {}, tries = {}, t = 0, pat = PATIENCE }
 	end
 	local function add(g: any, k: number, h: string, what: string): any
 		local b = { id = g.ids[k], p = people[g.ids[k]], h = h, g = g, k = k, act = what, t = 0, noted = {} }
@@ -270,7 +278,8 @@ return function(api: any, tools: any, T: any?): any
 	local function alive(b: any): boolean return not b.out and api.exists(b.h) end
 	-- The visit of these people begins: the first one is there, h.
 	function M.begin(unit: any, h: string): any
-		cur = party(unit.ids, unit.talks)
+		cur = party(unit.ids)
+		cur.from, cur.over = unit.from, unit.over
 		add(cur, 1, h, "come")
 		return cur
 	end
@@ -354,7 +363,7 @@ return function(api: any, tools: any, T: any?): any
 	local function face(b: any, who: string)
 		if not alive(b) or not api.exists(who) then return end
 		head(b, who)
-		if seated(b) then return end
+		if seated(b) or b.act == "toseat" or b.act == "toground" or b.act == "turn" then return end
 		b.act, b.t = "talk", 3
 		try(FACE, "h,h,i32,f32,f32,f32->", b.h, who, -1, 0, 0, 0)
 	end
@@ -525,107 +534,13 @@ return function(api: any, tools: any, T: any?): any
 		spoke(b)
 		return true
 	end
-	-- A whole story, part by part: the next one they have not told you. It counts once you have heard it to the end.
-	local function tell_story(b: any): boolean
-		local list = b.p.stories
-		if type(list) ~= "table" or #list == 0 or not alive(b) then return false end
-		local r = rec(b.id)
-		if r.s > #list or r.s < 1 then r.s = 1 end
-		local no = r.s
-		local parts, from = list[no], if b.part and b.part[1] == no then b.part[2] else 1
-		local out = {}
-		for i = from, #parts do
-			local e = entry(b, b.id .. "_story_" .. no .. "_" .. i, parts[i])
-			e.start = function() b.part = { no, i } face(b, api.me()) end
-			table.insert(out, e)
-		end
-		if #out == 0 then return false end
-		api.voice.tell(out, function(whole: boolean)
-			if telling == b then telling = nil end
-			spoke(b)
-			if not whole then return end
-			b.part, r.s = nil, no + 1
-			b.g.tales += 1
-			b.g.pat = math.max(b.g.pat, 90)
-			like(b.g, 2)
-			log(b.id .. " has told story " .. no)
-		end)
-		telling = b
-		return true
-	end
-	-- They know a place: the way to it is set, and what they say is about that place. When you know them all, they may still rave
-	-- about one of those.
-	local function tell_place(b: any)
-		local tips = memory().tips
-		local new, i = api.tip(tips)
-		local art = if new then "place_any" else "place_none"
-		local list = if type(T) == "table" and type(T[art]) == "table" then T[art] else {}
-		local own = if i and type(T) == "table" and type(T.places) == "table" then T.places[tostring(i)] else nil
-		local function voiced(kind: string, n: number): boolean
-			for k = 1, n do if api.voice.sounds(b.id .. "_" .. kind .. "_" .. k) then return true end end
-			return false
-		end
-		if type(own) == "table" and #own > 0 and (voiced("place_" .. i, #own) or not voiced(art, #list)) and (new or #list == 0 or math.random() < 0.6) then
-			art, list = "place_" .. i, own
-			if not new then api.go_place(i) end
-		end
-		if i and art ~= "place_none" then
-			table.insert(tips, i)
-			while #tips > 5 do table.remove(tips, 1) end
-			dirty = true
-		end
-		if #list == 0 then return end
-		local no = choose(said_of(memory().said, art), #list, function(n: number): string return b.id .. "_" .. art .. "_" .. n end)
-		local e = entry(b, b.id .. "_" .. art .. "_" .. no, list[no])
-		e.start = function() face(b, api.me()) end
-		api.voice.tell({ e })
-		spoke(b)
-	end
 	local CHATS = { look = true, talk = true, stroll = true, sit = true, idle = true } -- not on the way somewhere
-	-- Two talk with each other, looking at each other.
-	local function talk_two(g: any): boolean
-		local a, b = g.have[1], g.have[2]
-		if #g.talks == 0 or not a or not b or not alive(a) or not alive(b) or not CHATS[a.act] or not CHATS[b.act] then return false end
-		local ax, ay = api.pos(a.h)
-		local bx, by = api.pos(b.h)
-		if dist(ax, ay, 0, bx, by, 0) > 4.5 then
-			if not seated(a) and not seated(b) then go(b, { key = a.id, h = a.h, x = ax, y = ay, z = 0, poses = {} }, 1) end
-			return false
-		end
-		local key = a.id .. "_" .. b.id
-		local no = choose(said_of(memory().said, key), #g.talks, function(n: number): string return key .. "_talk_" .. n .. "_1" end)
-		local out = {}
-		for i, l in g.talks[no] do
-			local who, other = if l[1] == 2 then b else a, if l[1] == 2 then a else b
-			local e = entry(who, key .. "_talk_" .. no .. "_" .. i, { l[2], l[3] })
-			e.start = function() face(who, other.h) face(other, who.h) end
-			table.insert(out, e)
-		end
-		if #out == 0 then return false end
-		api.voice.tell(out)
-		spoke(a)
-		return true
-	end
-
 	-- ---- what they do by themselves ---------------------------------------------------------------------------------------------------
 
-	local function ask(g: any, b: any, what: string): boolean
-		if not say(b, what) then return false end
-		g.ask = { what = what, t = 45, b = b }
-		g.pat = math.max(g.pat, 60)
-		return true
-	end
 	local function living(): number
 		local n = 0
 		for _, g in stays do n += #g.ids end
 		return n
-	end
-	-- Once in a visit, when there is room, and more likely when they know you already.
-	local function wants_to_stay(g: any, b: any): boolean
-		if g.asked or g.t < 90 or g.tales < 1 or #g.list < #g.ids or living() + #g.ids > STAY_MAX then return false end
-		if not (has(b, "join") and has(b, "camp")) or rec(b.id).like < LIKES then return false end
-		g.asked = true
-		return math.random() < (if rec(b.id).n > 1 then 0.8 else 0.45)
 	end
 	local function remark(b: any): boolean
 		local can = {}
@@ -644,19 +559,10 @@ return function(api: any, tools: any, T: any?): any
 	local function unasked(g: any): boolean
 		local near = {}
 		for _, b in g.list do if alive(b) and CHATS[b.act] and apart(b.h) < LOST_M then table.insert(near, b) end end
-		if #near == 0 or g.ask then return false end
+		if #near == 0 then return false end
 		local b = near[math.random(#near)]
-		if not g.stay then
-			if wants_to_stay(g, b) and ask(g, b, "join") then return true end
-			if g.may_sit == nil and g.t > 15 and find_seat(b) and ask(g, b, "sit") then return true end
-		end
-		if #g.list == 2 and #g.talks > 0 and math.random() < (if g.chatted then 0.3 else 0.8) then
-			if talk_two(g) then g.chatted = true return true end
-			g.late = (g.late or 0) + 1
-			if g.late % 7 ~= 0 and not g.chatted then hush = 4 return true end -- one of them is still on the way: in a moment
-		end
+		if g.talk and not g.talk.ended and g.t < 40 then return false end -- they wait for your answer
 		if g.stay and math.random() < 0.65 and say(b, "camp") then return true end
-		if b.act == "sit" and (g.stay or g.tales < 4) and math.random() < (if g.stay then 0.4 else 0.8) and tell_story(b) then return true end
 		return remark(b)
 	end
 	local function speak_up()
@@ -709,16 +615,14 @@ return function(api: any, tools: any, T: any?): any
 		log(string.format("%s sits, %s", b.id, if b.seat then "on a chair, way " .. b.way else "on the ground"))
 		if g.stay or g.sat then return end
 		g.sat = true
-		g.pat = math.max(g.pat, 210)
-		like(g, 2)
-		if b.seat then b.glad = 20 end -- so long there is a word about it, once nobody else is speaking
+		if g.talk and g.talk.ended then g.pat = math.max(g.pat, AFTER) end
 	end
 
 	local STEP: { [string]: (any, number) -> () } = {}
 	function STEP.idle(b: any) onward(b) end
 	function STEP.talk(b: any)
 		local who, a, o = api.voice.who(), b.g.have[1], b.g.have[2]
-		if api.busy() or who == b.h or who ~= nil and a and o and (who == a.h or who == o.h) then b.t = 2 + math.random() * 2 end
+		if b.g.talk and not b.g.talk.ended and (api.talk.current() == b.g.talk or b.g.t < 25 and not b.g.stay) or api.busy() or who == b.h or who ~= nil and a and o and (who == a.h or who == o.h) then b.t = 2 + math.random() * 2 end
 		if b.t <= 0 then b.act = "idle" end -- and looks away again
 	end
 	function STEP.walk(b: any) if arrived(b) or b.t <= 0 then look(b) end end
@@ -776,10 +680,6 @@ return function(api: any, tools: any, T: any?): any
 		try_seat(b, b.way + 1)
 	end
 	function STEP.sit(b: any, dt: number)
-		if b.glad then
-			b.glad -= dt
-			if b.glad <= 0 then b.glad = nil elseif not loud() and not api.voice.busy() and apart(b.h) < LOST_M then b.glad = nil say(b, "sat") end
-		end
 		b.idle = if low(b) then 0 else b.idle + dt
 		if b.chair and b.idle > 0.4 and not b.redone then -- the game lets them get up after a while: down again
 			b.redone = true
@@ -814,6 +714,97 @@ return function(api: any, tools: any, T: any?): any
 			local d = math.max(1, dist(x, y, 0, px, py, 0))
 			tools.walk(b.h, x + (x - px) / d * 60, y + (y - py) / d * 60, z, 1.0)
 		end
+	end
+
+	-- ---- the conversation ---------------------------------------------------------------------------------------------------------------
+
+	local move_in: (any, any) -> boolean
+	local farewell: (any, string) -> ()
+	local function strike(g: any) -- they have had enough of you
+		g.gone = true
+		for _, b in table.clone(g.list) do
+			if alive(b) then
+				off_chair(b)
+				try("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", b.h, false)
+				try("TASK::TASK_COMBAT_PED", "h,h,i32,i32,i32,i32->", b.h, api.me(), 0, 0, -1, 0)
+				tools.angry(b.h)
+			end
+			drop(b)
+		end
+	end
+	local function conversation(b: any, from: string?): any
+		local g = b.g
+		local function body(id: string): any for _, o in g.list do if o.id == id and alive(o) then return o end end return nil end
+		return api.talk.new({ h = b.h, sex = if b.p.sex == "f" then "f" else "m", name = b.p.name, id = b.id, tree = b.p.tree, start = from,
+			other = function(id: string): (string?, string?) local o = body(id) if o then return o.h, if o.p.sex == "f" then "f" else "m" end return nil end,
+			face = function(h: string) for _, o in g.list do if o.h == h then face(o, api.me()) end end end,
+			here = function(): boolean return alive(b) and not g.gone and not g.bye end,
+			can = function(what: string, much: string?): boolean
+				if what == "dog" then return #tools.pets() > 0 end
+				if what == "snack" then return api.st().snacks > 0 end
+				if what == "money" then return api.bank(tonumber(much)) >= (tonumber(much) or 0) end
+				if what == "lucia" then return api.lucia() end
+				if what == "jason" then return not api.lucia() end
+				if what == "night" or what == "day" then local hour = api.hour() return (hour >= 20 or hour < 6) == (what == "night") end
+				if what == "rain" then return raining() end
+				if what == "fire" then return there("fire") end
+				if what == "good" then return api.deeds.mood() > 0 end
+				if what == "bad" then return api.deeds.mood() < 0 end
+				if what == "bed" then return living() < STAY_MAX end -- there is room for one more to stay
+				return false
+			end,
+			afford = function(cost: string): boolean return if cost == "snack" then api.st().snacks > 0 else api.bank(tonumber(cost)) >= (tonumber(cost) or 0) end,
+			pay = function(cost: string): boolean
+				if cost ~= "snack" then return api.pay(tonumber(cost) or 0) end
+				if api.st().snacks < 1 then return false end
+				api.st().snacks -= 1
+				api.keep()
+				return true
+			end,
+			step = function(what: string)
+				if what ~= "sit" then return end
+				g.may_sit = true
+				for _, o in g.list do
+					local seat = if seated(o) or o.act == "toseat" then nil else find_seat(o)
+					local px, py = api.pos(api.me())
+					if seat and dist(seat.x, seat.y, 0, px, py, 0) < 6 then sit_down(o) end -- close enough to go on talking
+				end
+			end,
+			mark = function(name: string, n: any)
+				local kind = string.split(n.ends, " ")[1]
+				if kind ~= "chat" and kind ~= "moveout" then api.deeds.mark(b.id, name, kind, n.next ~= nil and kind ~= "stay") else api.deeds.visit(b.id, name) end
+				if not rec(b.id).k then rec(b.id).k, dirty = true, true end
+			end,
+			over = function(n: any, name: string)
+				if g.gone or not alive(b) then if string.split(n.ends, " ")[1] ~= "stay" then api.deeds.run(n.ends, { id = b.id, name = b.p.name, node = name }) end return end
+				local kind = string.split(n.ends, " ")[1]
+				if kind == "stay" then
+					if not move_in(g, b) then g.pat = 0 end
+				elseif kind == "attack" then strike(g)
+				elseif kind == "moveout" then farewell(g, "leave")
+				elseif kind ~= "chat" then api.deeds.run(n.ends, { id = b.id, name = b.p.name, node = name }) end
+				if g.stay or g.gone or g.bye then return end
+				if AT_ONCE[kind] then g.gone = true return end
+				g.pat, g.t = AFTER, math.min(g.t, LONGEST - AFTER)
+				if g.may_sit == nil then g.may_sit = true end
+			end })
+	end
+	-- Who lives here always has a word for you, but not the same one twice on a day.
+	local function talk(b: any)
+		local g = b.g
+		if g.stay then
+			local o = api.deeds.out(b.id)
+			local n = o and b.p.tree.nodes[o.node]
+			if not n or not n.next then return end
+			if b.day ~= today() then b.day, b.used = today(), {} end
+			if not b.talk or b.talk.ended or api.talk.current() ~= b.talk then b.talk = conversation(b, n.next) b.talk.used = b.used end
+			api.talk.open(b.talk)
+			return
+		end
+		if not g.talk then return end
+		g.talk.asked = true
+		g.pat = math.max(g.pat, 60)
+		api.talk.open(g.talk)
 	end
 
 	-- ---- coming, leaving, staying ------------------------------------------------------------------------------------------------------
@@ -864,15 +855,25 @@ return function(api: any, tools: any, T: any?): any
 	end
 	function M.arrive(g: any)
 		g.here, g.t = true, 0
-		local again = rec(g.ids[1]).n > 0
+		if g.over then api.deeds.forget(g.ids[1]) end
 		for _, id in g.ids do rec(id).n += 1 end
 		local last = memory().last
 		table.insert(last, g.ids[1])
-		while #last > math.min(5, #units // 2) do table.remove(last, 1) end
+		while #last > math.min(5, #order // 2) do table.remove(last, 1) end
 		dirty = true
 		for _, b in g.list do if apart(b.h) < 7 then face(b, api.me()) else b.act = "idle" end end
-		local b = g.list[1]
-		if b and not (again and say(b, "again")) then say(b, "hello") end
+		local b = g.have[1]
+		if not b or not alive(b) then return end
+		g.talk = conversation(b, g.from)
+		api.deeds.meet(b.id, g.talk.here, b.h)
+		local mood = if g.from then 0 else api.deeds.mood()
+		if mood > 0 and api.st().snacks < (api.snack_max or 10) then
+			api.st().snacks += 1
+			api.keep()
+			api.tell(string.format(tr("%s hat Gutes von dir gehört und dir etwas mitgebracht: ein Snack mehr."), b.p.name))
+		end
+		if mood < 0 and has(b, "wary") then say(b, "wary", function() if g.talk and not g.gone and alive(b) then api.talk.begin(g.talk) end end)
+		else api.talk.begin(g.talk) end
 	end
 	local function walk_off(b: any, x: number, y: number, z: number)
 		rise(b, function()
@@ -896,9 +897,10 @@ return function(api: any, tools: any, T: any?): any
 		end
 	end
 	-- With a word, when you are there to hear it; g.gone once it is said.
-	local function farewell(g: any, art: string)
+	farewell = function(g: any, art: string)
 		if g.bye then return end
-		g.bye, g.ask = true, nil
+		g.bye = true
+		if g.talk and api.talk.current() == g.talk then api.talk.shut() end
 		local b = g.list[1]
 		if not b or not alive(b) or apart(b.h) > LOST_M or api.on_mission() or api.wanted() then g.gone = true return end
 		say(b, art, function() g.gone = true end)
@@ -913,13 +915,6 @@ return function(api: any, tools: any, T: any?): any
 		local who = api.voice.who()
 		for _, b in g.list do if b.h == who then return nil end end
 		g.pat -= dt
-		if g.ask then
-			g.ask.t -= dt
-			if g.ask.t <= 0 then
-				if g.ask.what == "sit" then g.may_sit = false end
-				g.ask = nil
-			end
-		end
 		if (g.pat <= 0 or g.t > LONGEST) and not api.voice.busy() then farewell(g, "bye") end
 		return nil
 	end
@@ -941,7 +936,7 @@ return function(api: any, tools: any, T: any?): any
 			end
 			drop(b)
 		end
-		for _, id in g.ids do rec(id).like = 0 end
+		for _, id in g.ids do api.deeds.mark(id, "", "hurt", false) end
 		dirty = true
 		if cur == g then cur = nil end
 		return true
@@ -961,9 +956,7 @@ return function(api: any, tools: any, T: any?): any
 			local known = #ids <= 2 and n + #ids <= STAY_MAX
 			for _, id in ids do if not people[id] then known = false end end
 			if not known or not day or not days then continue end
-			local talks = {}
-			for _, u in units do if u.ids[1] == ids[1] and u.ids[2] == ids[2] then talks = u.talks end end
-			local g = party(ids, talks)
+			local g = party(ids)
 			g.stay, g.may_sit, g.day, g.days = true, true, day, days
 			n += #ids
 			table.insert(out, g)
@@ -983,20 +976,19 @@ return function(api: any, tools: any, T: any?): any
 		if g == gen then return end
 		gen, stays = g, decode(text)
 	end
-	local function move_in(g: any, b: any)
-		g.ask = nil
-		if living() + #g.ids > STAY_MAX then return end
+	move_in = function(g: any, b: any): boolean
+		if living() + #g.ids > STAY_MAX then return false end
 		g.stay, g.may_sit, g.day, g.days = true, true, today(), math.random(STAY_DAYS[1], STAY_DAYS[2])
 		table.insert(stays, g)
 		if not keep() then
 			table.remove(stays)
 			g.stay = nil
 			api.tell("Das ließ sich nicht speichern.")
-			return
+			return false
 		end
 		if cur == g then cur = nil end
 		log(table.concat(g.ids, " and ") .. " stays")
-		say(b, "joined")
+		return true
 	end
 	local function move_out(g: any)
 		local i = table.find(stays, g)
@@ -1020,7 +1012,10 @@ return function(api: any, tools: any, T: any?): any
 			if g.gone then move_out(g) M.leave(g) return end
 			if far > 90 then vanish(g) return end
 			g.t += dt
-			if g.day > 0 and today() >= g.day + g.days and g.t > 30 and not g.bye and not loud() and not api.voice.busy() and apart(g.list[1].h) < LOST_M then farewell(g, "leave") end
+			if g.day > 0 and today() >= g.day + g.days and g.t > 30 and not g.bye and not loud() and not api.voice.busy() and apart(g.list[1].h) < LOST_M then
+				for _, id in g.ids do api.deeds.visit(id, "LEFT") end
+				farewell(g, "leave")
+			end
 		end
 		if far < 60 and not g.bye then
 			for k in g.ids do if g.have[k] and g.have[k].out then g.have[k] = nil end end -- the game took them away: they come back
@@ -1028,72 +1023,36 @@ return function(api: any, tools: any, T: any?): any
 		end
 	end
 
-	-- ---- talking to them ---------------------------------------------------------------------------------------------------------------
-
-	local function talk(b: any)
-		local g = b.g
-		local two = #g.list > 1
-		local r = rec(b.id)
-		if not r.k then r.k, dirty = true, true end
-		face(b, api.me())
-		local rows: { any } = {}
-		local function row(words: string, fn: () -> ()) table.insert(rows, { words, function() if alive(b) and not g.gone and not g.bye then fn() end end }) end
-		local function answer(art: string, n: number?)
-			g.pat = math.max(g.pat, 75)
-			if n then like(g, n) end
-			say(b, art)
-		end
-		local function sit()
-			g.ask, g.may_sit = nil, true
-			g.pat = math.max(g.pat, 120)
-			for _, o in g.list do if not seated(o) then o.act = "idle" end end
-		end
-		if g.ask and g.ask.what == "sit" then
-			row(if two then "Setzt euch ruhig" else "Setz dich ruhig", sit)
-			row("Lieber nicht", function() g.ask, g.may_sit = nil, false answer("nosit", -1) end)
-		elseif g.ask and g.ask.what == "join" then
-			row(if two then "Klar, bleibt hier" else "Klar, bleib hier", function() move_in(g, b) end)
-			row("Das geht leider nicht", function() g.ask = nil answer("nojoin", -1) end)
-		end
-		if g.stay and has(b, "camp") then row("Wie gefällt es dir hier?", function() answer("camp") end) end
-		if has(b, "from") then row("Woher kommst du?", function() answer("from") end) end
-		if has(b, "life") then row("Wie lebst du so?", function() answer("life") end) end
-		if type(b.p.stories) == "table" and #b.p.stories > 0 then
-			row(if b.part then "Erzähl weiter" else "Was hast du so erlebt?", function() g.pat = math.max(g.pat, 75) tell_story(b) end)
-		end
-		row("Kennst du einen schönen Platz?", function() g.pat = math.max(g.pat, 75) tell_place(b) end)
-		row(string.format(tr("Snack anbieten (%d da)"), api.st().snacks), function()
-			if b.ate and (not g.stay or g.t - b.ate < 600) then answer("full") return end
-			if api.st().snacks < 1 then api.tell("Du hast keine Snacks mehr.") return end
-			api.st().snacks -= 1
-			api.keep()
-			b.ate = g.t
-			api.heal(0.35)
-			answer("eat", 2)
-		end)
-		if not g.stay and not g.ask and not g.may_sit then row(if two then "Setzt euch doch" else "Setz dich doch", sit) end
-		if g.stay then
-			row("Zeit, weiterzuziehen", function()
-				api.show({ { string.format(tr("%s wirklich verabschieden"), if two then g.list[1].p.name .. tr(" und ") .. g.list[2].p.name else b.p.name), function()
-					if g.gone or g.bye then return end
-					api.voice.stop()
-					farewell(g, "leave")
-				end }, { "Doch nicht", function() end } })
-			end)
-		else row("Verabschieden", function() api.voice.stop() farewell(g, "bye") end) end
-		api.show(rows, b.p.name)
-	end
 	-- at(key, x, y, z, how near, words, what it does, the one its words go with)
 	function M.wants(at: any)
 		for _, b in crowd do
 			local g = b.g
 			if not alive(b) or g.gone or g.bye or not (g.stay or g.here) then continue end
+			local words
+			if g.stay then words = string.format(tr("Mit %s reden"), b.p.name)
+			elseif b.k ~= 1 or not g.talk or g.talk.ended then continue -- all is said
+			else words = if g.talk.asked then "Weiterreden" else "Antworten" end
 			local x, y, z = api.pos(b.h)
-			local words = if g.ask then "Antworten" elseif rec(b.id).k then string.format(tr("Mit %s reden"), b.p.name) else "Reden"
 			at("guest_" .. b.id, x, y, z, 2.6, words, function() if alive(b) and not b.g.gone and not b.g.bye then talk(b) end end, b.h)
 		end
 	end
 
+	-- What can be said to one of them when you look at him, in the game's own menu (camp_life_petmenu): { talk = what the prompt says and does,
+	-- name, stays, wait() = has more patience, bye() }; nil: h is none of ours, or already on the way.
+	function M.about(h: string): any
+		for _, b in crowd do
+			if b.h ~= h then continue end
+			local g = b.g
+			if not alive(b) or g.gone or g.bye or not (g.stay or g.here) then return nil end
+			local speaks = g.stay or g.talk and not g.talk.ended
+			return { id = b.id, name = b.p.name, stays = g.stay == true, words = if speaks then "Reden" else nil,
+				talk = function() if alive(b) and not g.gone and not g.bye then talk(if g.stay then b else g.have[1] or b) end end,
+				wait = function() if g.pat then g.pat += 60 end end, bye = function() if not g.stay then farewell(g, "bye") end end }
+		end
+		return nil
+	end
+	function M.node(id: string, name: string): any return people[id] and people[id].tree.nodes[name] end
+	function M.name(id: string): string return if people[id] then people[id].name else "?" end
 	-- ---- for the others -----------------------------------------------------------------------------------------------------------------
 
 	function M.mine(h: string): boolean
@@ -1115,10 +1074,7 @@ return function(api: any, tools: any, T: any?): any
 		end
 		for _, g in table.clone(stays) do tick_stay(g, dt) end
 		if #crowd > 0 then
-			if not api.voice.busy() then
-				hush -= dt
-				telling = nil
-			elseif telling and (loud() or not alive(telling) or apart(telling.h) > LOST_M) then api.voice.enough() end
+			if not api.voice.busy() then hush -= dt end
 			speak_up()
 		end
 		flush_t += dt
@@ -1128,10 +1084,10 @@ return function(api: any, tools: any, T: any?): any
 	function M.clear()
 		for _, b in table.clone(crowd) do b.out = true tools.delete(b.h) end
 		for _, c in clothes do try("MISC::_RELEASE_OUTFIT_REQUEST", "h->", c.req) end
-		crowd, clothes, stays, cur, telling, gen = {}, {}, {}, nil, nil, nil
+		crowd, clothes, stays, cur, gen = {}, {}, {}, nil, nil
 		flush()
 	end
-	M.test = { people = people, units = units, rec = rec, memory = memory, crowd = function() return crowd end, stays = function() return stays end, cur = function() return cur end, -- for the tests
+	M.test = { people = people, order = order, rec = rec, memory = memory, crowd = function() return crowd end, stays = function() return stays end, cur = function() return cur end, -- for the tests
 		forget = function() mem = nil hush = 0 end, quiet = function(s: number) hush = s end, encode = encode, decode = decode, keep = keep }
 	return M
 end

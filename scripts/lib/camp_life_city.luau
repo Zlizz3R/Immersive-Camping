@@ -15,7 +15,9 @@ local SQUARES = [[
 22:-33_-31,-16_-14 23:-15_-14 31:-7_-5 32:-29_-29,-7_-5 33:-30_-28,-7_-5
 34:-30_-28]]
 local SIDE = 200
-local FINE, FINE_MAX, BRIBE = 200, 500, 150
+local TREES = require("camp_life_rangers_trees").city
+local FINE, FINE_MAX, BRIBE, SMALL = 200, 500, 150, 50
+local PASSERS_N = 3 -- so many of them have a conversation of their own; the angry neighbor is another one
 local COPS = { "s_m_x_bv_policeambient_00", "s_f_x_bv_policeambient_00" }
 local PASSERS = { "a_m_x_aa_genpop_casual_mixed_mid_00", "a_f_x_aa_genpop_casual_mixed_mid_00", "a_m_x_aa_genpopcuban_casual_mixed_mid_00",
 	"a_f_x_aa_genpopcuban_casual_mixed_mid_00", "a_m_x_aa_genpopbasic_mixed_mixed_low_00", "a_f_x_aa_genpopbasic_mixed_mixed_low_00",
@@ -30,7 +32,7 @@ end
 local tr = require("camp_life_text")
 return function(api: any): any
 	local M: any = {}
-	local tell, show = api.tell, api.show
+	local last: number? = nil -- the passer-by who came last
 	local called = false -- a neighbour has had enough
 
 	function M.here(x: number, y: number): boolean
@@ -49,85 +51,79 @@ return function(api: any): any
 		local list = if kind == "cop" then COPS else PASSERS
 		return list[math.random(#list)]
 	end
-	function M.voice(kind: string, model: string): string
-		local sex = if string.find(model, "^%a_f_") then "f" else "m"
-		return if kind == "cop" then "p" .. sex .. "1" else "c" .. sex .. math.random(2)
-	end
 	local function on_file(): any return api.rangers.city() end
-	-- What they say when they get there.
-	function M.hello(v: any): { string }
-		if v.kind == "cop" then
-			local by = called
-			called = false
-			v.fine = math.min(FINE_MAX, FINE + 75 * on_file().n)
-			return if by then { "called" } elseif on_file().n > 0 then { "again" } else { "hello" }
-		end
-		v.mad = vise.storage.get("no_visits") == true or math.random() < 0.25
-		return if v.mad then { "pmad" } else { "phello1", "phello2", "phello3" }
+	local function sex_of(model: string): string return if string.find(model, "^%a_f_") then "f" else "m" end
+	-- One of the things they say by the way: remind, police, bye.
+	function M.say(v: any, art: string, done: ((boolean) -> ())?)
+		local list = (TREES[v.who] or { lines = {} }).lines[art] or {}
+		if #list == 0 or not api.exists(v.h) then if done then done(false) end return end
+		local i = math.random(#list)
+		api.voice.tell({ api.voice.entry(v.h, v.sex, string.format("%s%s_%s_%d", v.who, v.sex, art, i), list[i]) }, done)
 	end
-	function M.leaves(v: any): ({ string }, number) -- what they say, and how many stars it brings
+	-- They are there: the conversation begins. here: whether they still stand there; go: they leave.
+	function M.meet(v: any, here: () -> boolean, go: () -> ()): any
+		local file = on_file()
+		v.sex = sex_of(v.name)
 		if v.kind == "cop" then
-			if v.settled then return { "bye" }, 0 end
+			v.who, v.called, called = "cop", called, false
+			v.fine = math.min(FINE_MAX, FINE + 75 * file.n)
+		else
+			v.mad = vise.storage.get("no_visits") == true or math.random() < 0.25
+			if v.mad then v.who = "mad" else
+				last = if last then last % PASSERS_N + 1 else math.random(PASSERS_N) -- another one than the last time
+				v.who = "pass" .. last
+			end
+		end
+		local COST: { [string]: number } = { fine = v.fine or FINE, small = SMALL, bribe = BRIBE }
+		local function cost(what: string): number return COST[what] or tonumber(what) or 0 end
+		local WHEN: { [string]: () -> boolean } = {
+			called = function() return v.called == true end, sent = function() return v.sent == true end, again = function() return file.n > 0 end, many = function() return file.n > 1 end,
+			night = function() local x = api.hour() return x >= 20 or x < 6 end, snack = function() return api.st().snacks > 0 end, dog = function() return #api.st().pets > 0 end,
+			lucia = function() return api.lucia() end, jason = function() return not api.lucia() end,
+		}
+		local function noted() file.n += 1 api.rangers.keep() end
+		local tree = TREES[v.who]
+		v.talk = api.talk.new({ h = v.h, sex = v.sex, name = if v.kind == "cop" then "Polizei" else "Passant", id = v.who .. v.sex, tree = tree.tree, here = here,
+			can = function(what: string): boolean local f = WHEN[what] return f ~= nil and f() end,
+			cost = cost, afford = function(what: string): boolean return if what == "snack" then api.st().snacks > 0 else api.bank(cost(what)) >= cost(what) end,
+			pay = function(what: string): boolean
+				if what ~= "snack" then return api.pay(cost(what)) end
+				if api.st().snacks < 1 then return false end
+				api.st().snacks -= 1
+				api.keep()
+				return true
+			end,
+			step = function() end,
+			mark = function(name: string, n: any)
+				if api.deeds then api.deeds.visit(v.who, name) end -- for the diary
+				local kind = string.split(n.ends, " ")[1]
+				api.log("city: " .. v.who .. " " .. n.ends)
+				v.settled = true
+				if kind == "fine" or kind == "threat" then noted() elseif kind == "call" then called = true end
+			end,
+			over = function(n: any)
+				local f = string.split(n.ends, " ")
+				if f[1] == "pack" then
+					if f[2] == "tip" then api.tip() end
+					api.pack_up("the police")
+				elseif f[1] == "threat" then api.try("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", api.me(), 2)
+				elseif v.kind == "passer" and f[1] ~= "talked" and f[1] ~= "calm" and f[1] ~= "call" then api.deeds.run(n.ends, { id = v.who, name = tr("Die Person"), node = "" }) end
+				go()
+			end })
+		if api.deeds then api.deeds.meet(v.who, here, v.h) end
+		api.talk.begin(v.talk)
+		return v.talk
+	end
+	function M.leaves(v: any): (string, number) -- without an answer: what they say, and how many stars it brings
+		if v.settled then return "bye", 0 end
+		if v.kind == "cop" then
 			on_file().n += 1
 			api.rangers.keep()
-			return { "ignored" }, 1
+			if api.deeds then api.deeds.visit("cop", "POLICE") end
+			return "police", 1
 		end
-		if v.mad then called = true return { "pmadgo" }, 0 end
-		return { "pbye" }, 0
-	end
-	local function row(words: string, here: () -> boolean, fn: () -> ()) return { words, function() if here() then fn() end end } end
-	function M.cop_talk(v: any, go: () -> (), here: () -> boolean)
-		local function say(keys: { string }) v.t = math.min(v.t, 35) api.voice.say(v.h, v.voice, keys) end
-		local function done(keys: { string }) v.settled = true say(keys) go() end
-		local function stars(n: number) api.try("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", api.me(), n) end
-		local file = on_file()
-		local list: { any } = { row(string.format(tr("Bußgeld zahlen $%d"), v.fine), here, function()
-			if api.pay(v.fine) then file.n += 1 api.rangers.keep() done({ "paid" }) end
-		end) }
-		if not v.excused then table.insert(list, row("Nur diese eine Nacht, bitte", here, function()
-			v.excused = true
-			if math.random() < 0.45 - 0.12 * file.n then done({ "ok" }) else say({ "no" }) end
-		end)) end
-		table.insert(list, row(string.format(tr("Unter der Hand $%d zustecken"), BRIBE), here, function()
-			if not api.pay(BRIBE) then return end
-			if math.random() < 0.4 then done({ "bribe" }) else done({ "nobribe" }) stars(2) end
-		end))
-		table.insert(list, row("Wo ist das Problem?", here, function() say({ "rules" }) end))
-		table.insert(list, row("Harte Schicht?", here, function() v.chat = (v.chat or 0) % 2 + 1 say({ "chat" .. v.chat }) end))
-		table.insert(list, row("Camp abbauen", here, function() done({ "pack" }) api.pack_up("the police") end))
-		table.insert(list, row("Drohen", here, function() file.n += 1 api.rangers.keep() done({ "threat" }) stars(2) end))
-		show(list)
-	end
-	function M.passer_talk(v: any, go: () -> (), here: () -> boolean)
-		local function say(keys: { string }) v.t = math.min(v.t, 60) api.voice.say(v.h, v.voice, keys) end
-		local function snack(): boolean
-			if v.ate then say({ "full" }) return false end
-			if api.st().snacks < 1 then tell("Du hast keine Snacks mehr.") return false end
-			api.st().snacks -= 1
-			api.keep()
-			v.ate = true
-			return true
-		end
-		if v.mad then
-			show({
-				row("Ich bin morgen wieder weg", here, function()
-					if v.asked then say({ "pmad" }) return end
-					v.asked = true
-					if math.random() < 0.5 then v.mad = false say({ "pcalm" }) go() else say({ "pmad" }) end
-				end),
-				row(string.format(tr("Snack anbieten (%d da)"), api.st().snacks), here, function() if snack() then v.mad = false say({ "pcalm" }) go() end end),
-				row("$50 für die Störung", here, function() if api.pay(50) then v.mad = false say({ "pcalm" }) go() end end),
-				row("Geh weiter", here, function() called = true say({ "pmadgo" }) go() end),
-			})
-			return
-		end
-		show({
-			row("Wohnst du hier in der Nähe?", here, function() say({ "plive" }) end),
-			row("Was gibt's Neues in der Stadt?", here, function() v.news = (v.news or math.random(2)) % 2 + 1 say({ "pnews" .. v.news }) end),
-			row("Gibt es hier Ärger, wenn ich bleibe?", here, function() say({ "ptip" }) end),
-			row(string.format(tr("Snack anbieten (%d da)"), api.st().snacks), here, function() if snack() then say({ "peat" }) end end),
-			row("Verabschieden", here, function() say({ "pbye" }) go() end),
-		})
+		if v.mad then called = true end
+		return "bye", 0
 	end
 	return M
 end

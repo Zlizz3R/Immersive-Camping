@@ -1,19 +1,26 @@
 -- Immersive Camping: pages of the phone app: today, the map, the places and a place's own page. Where camping is allowed, where it is put
 -- up with and where it is not; where you have been; the ranger, what others wrote (camp_life_reviews) and which animals live there.
--- The picture of the map (werkzeug/app_karte.py) and the part of the world on it.
+-- The picture of the map (tools/app_karte.py) and the part of the world on it.
 local MAP = "lib/camp_life_karte.png"
 local WEST, EAST, SOUTH, NORTH = -10200, 3900, -8800, 9832
-local MAP_W, MAP_H, NEAR_H, TALL = 618, 736, 690, 896 / 1184 -- its window in the app, from edge to edge, and lower beside a place's card; how wide the picture is for its height
+local MAP_W, MAP_H, NEAR_H, TALL = 618, 722, 678, 896 / 1184 -- its window in the app, from edge to edge, and lower beside a place's card; how wide the picture is for its height
 local CLOSE = 2.3 -- how much closer it moves to the chosen place
-local ROWS = 5
+local ROWS, ROW_H, ROW_GAP = 5, 160, 11
+local SKY = "lib/camp_life_app_himmel.jpg" -- tools/app_fotos.py: a row for each time of day, in it clear, clouds, overcast; each 636 x 279, every 640 and 282
+local SKY_ROW, SKY_COL = { morning = 0, day = 1, evening = 2, night = 3 }, { clear = 0, clouds = 1, overcast = 2, fog = 2 }
+-- The animals of the places on the photos of the pets: { the sheet camp_life_tiere_N.jpg, column, row }. Deer have none.
+local SEEN: { [string]: any } = {
+	crm_skunk_spottedeastern_m_00 = { 9, 3, 0 }, crm_cat_feral_m_00 = { 7, 1, 0 }, crm_raccoon_northern_m_00 = { 8, 0, 2 }, crm_opossum_virginia_m_00 = { 8, 3, 2 }, crm_fox_redamerican_m_00 = { 8, 0, 3 },
+	crm_rabbit_cottontaileastern_m_00 = { 8, 2, 3 }, crm_armadillo_ninebanded_m_00 = { 8, 1, 4 }, crm_goat_alpine_f_00 = { 8, 3, 4 }, crr_tortoise_gopher_m_00 = { 9, 0, 0 },
+}
 -- How it stands with camping somewhere: { words, one word, colour }
 local STATES: { [string]: any } = {
-	ok = { "Erlaubt", "Erlaubt", { 116, 217, 146, 1 } },
-	permit = { "Genehmigt", "Genehmigt", { 96, 206, 206, 1 } },
-	liked = { "Geduldet", "Geduldet", { 122, 172, 250, 1 } },
-	empty = { "Unbewacht", "Unbewacht", { 186, 190, 208, 1 } },
-	wild = { "Auf eigenes Risiko", "Risiko", { 255, 179, 71, 1 } },
-	city = { "Verboten", "Verboten", { 246, 108, 104, 1 } },
+	ok = { "Erlaubt", "Erlaubt", { 126, 214, 142, 1 } },
+	permit = { "Genehmigt", "Genehmigt", { 104, 208, 200, 1 } },
+	liked = { "Geduldet", "Geduldet", { 124, 180, 248, 1 } },
+	empty = { "Unbewacht", "Unbewacht", { 190, 198, 194, 1 } },
+	wild = { "Auf eigenes Risiko", "Risiko", { 255, 178, 72, 1 } },
+	city = { "Verboten", "Verboten", { 246, 114, 100, 1 } },
 }
 -- What the map and the list can be narrowed to. A place you have not found only shows where nothing is given away by it.
 local FILTERS = {
@@ -144,8 +151,16 @@ return function(U: any)
 		return name, string.format(tr("%d von %d Plätzen"), #shown, #items), C.grey, true
 	end
 	local function nothing(x: number, y: number, w: number)
-		words("Nichts dabei", x + w / 2, y + 260, 26, C.white, "bold", "center")
-		words(if FILTERS[filter][1] == "Favoriten" then "Merk dir einen Platz mit dem Herz." else "Schau mal, was die anderen Filter zeigen.", x + w / 2, y + 312, 20, C.grey, "plain", "center", w)
+		Draw.shape("circle", x + w / 2 - 62, y + 150, 124, 124, C.card)
+		U.img(if FILTERS[filter][1] == "Favoriten" then "heart_o" else "pin", x + w / 2 - 32, y + 180, 64, 64, C.amber)
+		words("Nichts dabei", x + w / 2, y + 310, 26, C.white, "bold", "center")
+		words(if FILTERS[filter][1] == "Favoriten" then "Merk dir einen Platz mit dem Herz." else "Schau mal, was die anderen Filter zeigen.", x + w / 2, y + 362, 20, C.grey, "plain", "center", w)
+	end
+	-- How it stands with camping there: a dot in its colour, and the words.
+	local function standing(state: string, short: boolean, x: number, y: number, cap: number, max: number?)
+		local s = STATES[state]
+		Draw.shape("circle", x, y + cap / 2 - 8, 16, 16, s[3])
+		words(s[if short then 2 else 1], x + 26, y, cap, s[3], "bold", nil, if max then max - 26 else nil)
 	end
 
 	-- ---- the map ------------------------------------------------------------------------------------------------------------------------------
@@ -159,10 +174,11 @@ return function(U: any)
 		local u0, v0 = math.clamp(u - fw / 2, 0, 1 - fw), math.clamp(v - fh / 2, 0, math.max(0, 1 - fh))
 		local picture = Draw.picture(MAP)
 		if picture then Draw.image(picture, mx, my, mw, mh, nil, { u0, v0, u0 + fw, v0 + fh }) else Draw.rect(mx, my, mw, mh, { 40, 54, 52, 1 }) end
-		return function(name: string, wx: number, wy: number, size: number, color: any)
+		return function(name: string, wx: number, wy: number, size: number, color: any, stands: boolean?) -- stands: its tip is at the place, not its middle
 			local a, b = on_map(wx, wy)
 			local sx, sy = mx + (a - u0) / fw * mw, my + (b - v0) / fh * mh
 			if sx < mx + size / 2 or sx > mx + mw - size / 2 or sy < my + size / 2 or sy > my + mh - size / 2 then return end
+			if stands then sy = math.max(my + size / 2, sy - size * 0.46) end
 			if not U.img(name, sx - size / 2, sy - size / 2, size, size, color) then Draw.shape("circle", sx - size / 2, sy - size / 2, size, size, color) end
 		end
 	end
@@ -182,31 +198,39 @@ return function(U: any)
 			local e = if pg.at > 1 then shown[pg.at - 1] else nil
 			local mh = if e then NEAR_H else MAP_H
 			local sign = window(0, y - 2, MAP_W, mh, cam.u, cam.v, cam.z)
+			Draw.rect(0, y - 2, MAP_W, 2, C.line)
+			Draw.rect(0, y - 4 + mh, MAP_W, 2, C.line)
 			local big = if cam.z > 1.5 then 34 else 26
-			for i = #shown, 1, -1 do local e = shown[i] sign(if e.found then "dot_been" else "dot_new", e.x, e.y, big, STATES[e.state][3]) end
+			for i = #shown, 1, -1 do
+				local o = shown[i]
+				if o ~= e then sign(if o.found then "dot_been" else "dot_new", o.x, o.y, big, STATES[o.state][3]) end
+			end
 			for _, c in A.mine() do if not c.lost then sign("dot_rv", c.x, c.y, big + 12, nil) end end
-			if e then sign("dot_at", e.x, e.y, big + 20, STATES[e.state][3]) end
-			if here then sign("dot_at", here.x, here.y, 28, C.blue) end
+			if e then sign("dot_at", e.x, e.y, big + 26, STATES[e.state][3], true) end
+			if here then sign("dot_me", here.x, here.y, 46, C.blue) end
 			U.chip(FILTERS[filter][1], pg.at == 1)
 			if #shown == 0 then nothing(x, y, w) return end
 			local cy = y + mh + 10
 			if not e then -- seen as a whole: what the colours mean
-				U.card(x, cy, w, 114, false)
+				U.card(x, cy, w, 112, false)
 				for i, k in { "ok", "permit", "liked", "wild", "empty", "city" } do
-					local lx, ly = x + 22 + (i - 1) % 3 * 184, cy + 26 + (i - 1) // 3 * 42
-					Draw.shape("circle", lx, ly, 19, 19, STATES[k][3])
-					words(STATES[k][2], lx + 28, ly, 19, C.white, "plain", nil, 148)
+					local lx, ly = x + 24 + (i - 1) % 3 * 184, cy + 26 + (i - 1) // 3 * 42
+					Draw.shape("circle", lx, ly, 18, 18, STATES[k][3])
+					words(STATES[k][2], lx + 28, ly, 19, C.white, "plain", nil, 146)
 				end
 				return
 			end
-			U.card(x, cy, w, 160, true)
-			local far = words(U.metres(e.d), x + w - 22, cy + 27, 20, C.white, "plain", "right")
-			words(e.name, x + 22, cy + 24, 24, C.white, "bold", nil, w - 64 - far)
-			words(STATES[e.state][1], x + 22, cy + 72, 21, STATES[e.state][3], "bold", nil, w - 180)
-			if e.value then U.stars(e.value, x + w - 142, cy + 68, 24) end
+			U.card(x, cy, w, 156, true)
+			U.view(e, x, cy, 152, 156)
+			U.corners(x, cy, 152, 156, C.amber, "left")
+			local tx, room = x + 172, w - 192
+			words(e.name, tx, cy + 24, 24, C.white, "bold", nil, room - (if e.fav then 40 else 0))
+			if e.fav then U.img("heart", x + w - 50, cy + 20, 30, 30, C.red) end
+			standing(e.state, true, tx, cy + 70, 20)
+			if e.value then U.stars(e.value, x + w - 138, cy + 67, 24) end
+			local far = words(U.metres(e.d), tx, cy + 114, 19, C.white, "plain")
 			local b = side_note(e)
-			if b then words(b, x + 22, cy + 118, 19, C.grey, "plain", nil, 420) end
-			if e.fav then U.img("heart", x + w - 52, cy + 110, 30, 30, C.red) end
+			if b then words(b, x + w - 20, cy + 114, 19, C.grey, "plain", "right", room - far - 20) end
 		end,
 	}
 
@@ -218,19 +242,21 @@ return function(U: any)
 		draw = function(pg: any, x: number, y: number, w: number)
 			U.chip(FILTERS[filter][1], pg.at == 1)
 			if #shown == 0 then nothing(x, y, w) return end
-			local h, gap = 162, 12
+			local h, gap, wide = ROW_H, ROW_GAP, 172
 			pg.top = U.top(pg.top, math.max(1, pg.at - 1), ROWS, #shown)
 			for i = pg.top, math.min(#shown, pg.top + ROWS - 1) do
-				local e, cy = shown[i], y + (i - pg.top) * (h + gap)
-				local s = STATES[e.state]
-				U.card(x, cy, w, h, i == pg.at - 1)
-				words(e.name, x + 22, cy + 26, 24, C.white, "bold", nil, w - (if e.fav then 96 else 44))
-				if e.fav then U.img("heart", x + w - 52, cy + 22, 30, 30, C.red) end
-				words(s[2], x + 22, cy + 74, 21, s[3], "bold")
-				if e.value then U.stars(e.value, x + w - 142, cy + 70, 24) end
-				local far = words(U.metres(e.d), x + 22, cy + 120, 19, C.grey, "plain")
+				local e, cy, on = shown[i], y + (i - pg.top) * (h + gap), i == pg.at - 1
+				U.card(x, cy, w, h, on)
+				U.view(e, x, cy, wide, h)
+				U.corners(x, cy, wide, h, if on then C.amber else C.night, "left")
+				local tx, room = x + wide + 20, w - wide - 40
+				words(e.name, tx, cy + 25, 23, C.white, "bold", nil, room - (if e.fav then 40 else 0))
+				if e.fav then U.img("heart", x + w - 50, cy + 20, 30, 30, C.red) end
+				standing(e.state, true, tx, cy + 71, 20)
+				if e.value then U.stars(e.value, x + w - 138, cy + 68, 24) end
+				local far = words(U.metres(e.d), tx, cy + 116, 19, C.white, "plain")
 				local b = side_note(e)
-				if b then words(b, x + w - 22, cy + 120, 19, C.grey, "plain", "right", w - 80 - far) end
+				if b then words(b, x + w - 20, cy + 116, 19, C.grey, "plain", "right", room - far - 20) end
 			end
 			U.bar(x + w + 9, y, ROWS * (h + gap) - gap, pg.top, ROWS, #shown)
 		end,
@@ -245,6 +271,7 @@ return function(U: any)
 		return list
 	end
 	A.parts = parts
+	local LEAVES = { { "Info", 0.18 }, { "Ranger", 0.23 }, { "Bewertungen", 0.36 }, { "Tiere", 0.23 } } -- and how much of the width
 	local function comma(n: number): string
 		local s = string.format("%.1f", n)
 		return if tr.german() then (string.gsub(s, "%.", ",")) else s
@@ -276,34 +303,49 @@ return function(U: any)
 			local list = parts(e)
 			pg.part = math.clamp(pg.part, 1, #list)
 			local part, r = list[pg.part], e.ranger
-			words(part[1], x + 2, y + 6, 21, C.amber, "bold")
-			for i in list do Draw.shape("circle", x + w - (#list - i + 1) * 26, y + 9, 14, 14, if i == pg.part then C.amber else C.dim) end
-			y += 52
 			local s, low = STATES[e.state], U.low()
+			-- the photo, and on it how it stands with camping here
+			U.view(e, x, y, w, 190)
+			U.img("shade_low", x, y + 90, w, 100, C.black)
+			U.corners(x, y, w, 190, C.night)
+			standing(e.state, false, x + 22, y + 146, 23, w - 200)
+			if e.value then U.stars(e.value, x + w - 162, y + 143, 28) end
+			-- the leaves; several of reviews are one of them
+			y += 204
+			U.card(x, y, w, 52, false, C.low)
+			local at = x
+			for _, t in LEAVES do
+				local on, wide = t[1] == part[1], t[2] * w
+				if on and not U.img("leaf", at, y, wide, 52, C.on) then Draw.rect(at, y, wide, 52, C.on) end
+				words(t[1], at + wide / 2, y + 17, 18, if on then C.amber else C.grey, if on then "bold" else "plain", "center", wide - 14)
+				at += wide
+			end
+			y += 76
 			local function para(text: string, color: any) y = U.para(text, x + 2, y, w - 4, color) + 18 end
 			if part[1] == "Info" then
-				U.card(x, y, w, 78, false)
-				words(s[1], x + 22, y + 28, 23, s[3], "bold", nil, w - 200)
-				if e.value then U.stars(e.value, x + w - 162, y + 25, 28) end
-				y += 104
 				para(meaning(e.state, r), C.white)
 				if e.about ~= "" then para(e.about, C.grey) end
 				local b = been(e)
-				para(if e.nights > 0 then string.format(tr("Du hast hier %s verbracht."), b :: string) elseif b then "Dein Camp stand hier schon." else "Hier warst du noch nicht.", C.grey)
+				U.img(if b then "moon" else "flag", x + 2, y - 5, 30, 30, C.amber)
+				words(if e.nights > 0 then string.format(tr("Du hast hier %s verbracht."), b :: string) elseif b then "Dein Camp stand hier schon." else "Hier warst du noch nicht.", x + 46, y, 20, C.white, "plain", nil, w - 50)
+				y += 48
 				local h = math.min(320, low - 20 - y) -- as much of the map as there is room for
 				if h > 110 then
 					local u, v = on_map(e.x, e.y)
 					local sign = window(x, low - 20 - h, w, h, u, v, 3.2)
-					if here then sign("dot_at", here.x, here.y, 28, C.blue) end
-					sign("dot_at", e.x, e.y, 48, s[3])
+					if here then sign("dot_me", here.x, here.y, 46, C.blue) end
+					sign("dot_at", e.x, e.y, 54, s[3], true)
+					U.corners(x, low - 20 - h, w, h, C.night)
 				end
 			elseif part[1] == "Ranger" then
 				if e.state == "ok" then para("Auf einem Campingplatz hast du deine Ruhe. Hier kontrolliert niemand.", C.white)
 				elseif e.state == "city" then para("In der Stadt ist die Polizei zuständig, kein Ranger.", C.white)
 				elseif not r or not r.name then para("Der Posten ist gerade nicht besetzt.", C.white)
 				elseif r.met > 0 then
-					words("Ranger " .. r.name, x + 2, y, 26, C.white, "bold", nil, w)
-					y += 58
+					Draw.shape("circle", x, y - 6, 64, 64, C.card)
+					U.img("people", x + 14, y + 8, 36, 36, C.amber)
+					words("Ranger " .. r.name, x + 82, y + 14, 26, C.white, "bold", nil, w - 84)
+					y += 88
 					para(r.words, C.white)
 					para(tr(r.view) .. (if r.met == 1 then tr(" Ihr seid euch einmal begegnet.") else string.format(tr(" Ihr seid euch %d Mal begegnet."), r.met)), C.grey)
 					if r.permit then para("Du hast eine Genehmigung.", C.grey) end
@@ -315,14 +357,16 @@ return function(U: any)
 				else
 					local wide = words(comma(e.value), x + 2, y, 36, C.white, "bold")
 					U.stars(e.value, x + 22 + wide, y - 1, 38)
-					y += 62
+					local leaves = math.ceil(#e.reviews / 2)
+					for i = 1, leaves do Draw.shape("circle", x + w - (leaves - i + 1) * 26, y + 11, 14, 14, if i == part[2] then C.amber else C.dim) end
+					y += 60
 					for k = part[2] * 2 - 1, math.min(part[2] * 2, #e.reviews) do
 						local one = e.reviews[k]
 						local lines = U.lines(one[2], w - 44, 20)
 						local h = 84 + #lines * 35
 						U.card(x, y, w, h, false)
-						U.stars(one[1], x + 22, y + 24, 25)
-						words(one[3], x + w - 22, y + 27, 19, C.grey, "plain", "right", 330)
+						U.stars(one[1], x + 22, y + 22, 25)
+						words(one[3], x + w - 22, y + 25, 19, C.grey, "plain", "right", 330)
 						for i, line in lines do words(line, x + 22, y + 34 + i * 35, 20, C.white, "plain") end
 						y += h + 14
 					end
@@ -331,9 +375,19 @@ return function(U: any)
 				para(if e.own then "Hier hat noch keiner gezählt." else "Wer hier wohnt, siehst du, wenn du hier gecampt hast.", C.grey)
 			else
 				for _, a in e.animals do
-					U.img("paw", x + 4, y + 4, 42, 42, C.amber)
-					words(a[2], x + 68, y, 23, C.white, "bold", nil, w - 70)
-					y = U.para(a[3], x + 68, y + 38, w - 70, C.grey, 19) + 22
+					local p = SEEN[a[1]]
+					local sheet = if p then Draw.picture(string.format("lib/camp_life_tiere_%d.jpg", p[1])) else nil
+					U.card(x, y, w, 118, false)
+					if sheet then Draw.image(sheet, x, y, 130, 118, nil, { (p[2] * 409 + 92) / 2048, (p[3] * 204 + 2) / 1024, (p[2] * 409 + 312) / 2048, (p[3] * 204 + 202) / 1024 })
+					else
+						Draw.rect(x, y, 130, 118, C.on)
+						U.img("paw", x + 39, y + 33, 52, 52, C.amber)
+					end
+					U.corners(x, y, 130, 118, C.night, "left")
+					local lines = U.lines(a[3], w - 170, 19)
+					words(a[2], x + 150, y + (if #lines > 1 then 18 else 30), 23, C.white, "bold", nil, w - 170)
+					for k, line in lines do words(line, x + 150, y + (if #lines > 1 then 22 else 34) + k * 31, 19, C.grey, "plain") end
+					y += 128
 				end
 			end
 			U.button("Ziel setzen", nil, x, low, w - 94, pg.at == 1)
@@ -362,24 +416,34 @@ return function(U: any)
 		return string.format("%d:%02d %s", (hour + 11) % 12 + 1, minute, if hour % 24 < 12 then "AM" else "PM")
 	end
 	A.clock = clock
-	-- The sky with the weather of now, and what time it is; also at the top of the weather's own page.
-	function U.sky(x: number, y: number, w: number, on: boolean)
-		local hour = (api.hour() or 0) + (api.try("CLOCK::GET_CLOCK_MINUTES", "->i32") or 0) / 60
-		local now, sun = api.sky.hours()[1], api.sky.sun()
-		if on then U.card(x - 5, y - 5, w + 10, 200, true, C.amber) end
-		if not U.img(api.sky.scene(hour), x, y, w, 190) then U.card(x, y, w, 190, on) end
-		if now and now.wet then U.img("rain", x, y, w, 190) end
-		local shade = { 20, 22, 44, 1 }
-		local color = if api.sky.scene(hour) == "day" or api.sky.scene(hour) == "morning" then shade else C.white
-		if now then
-			if now.temp then words(now.temp .. "°", x + 26, y + 28, 46, color, "bold") end
-			words(now.words, x + 28, y + (if now.temp then 96 else 34), 22, color, "bold", nil, 270)
-		end
-		words(clock(hour), x + w - 24, y + 28, 24, color, "bold", "right")
+	-- The sky with the weather of now, what comes next and what time it is; also at the top of the weather's own page.
+	function U.sky(x: number, y: number, w: number, on: boolean, high: number?)
+		local hour, h = (api.hour() or 0) + (api.try("CLOCK::GET_CLOCK_MINUTES", "->i32") or 0) / 60, high or 236
+		local now, sun, scene = api.sky.now(), api.sky.sun(), api.sky.scene((api.hour() or 0) + (api.try("CLOCK::GET_CLOCK_MINUTES", "->i32") or 0) / 60)
+		if on then U.card(x, y, w, h, true) end
+		local picture = Draw.picture(SKY)
+		if picture then
+			local u, v = (SKY_COL[if now then now.sky else "clear"] or 0) * 640, SKY_ROW[scene] * 282 + 278 - math.min(277, h / w * 634)
+			Draw.image(picture, x, y, w, h, nil, { (u + 1) / 2048, v / 1130, (u + 635) / 2048, (SKY_ROW[scene] * 282 + 278) / 1130 })
+		else Draw.rect(x, y, w, h, C.on) end
+		if now and now.sky == "fog" then U.img("fog", x, y, w, h, if scene == "night" then { 120, 134, 158, 0.75 } else { 236, 238, 240, 0.8 }) end
+		if now and now.wet then U.img("rain", x, y, w, h) end
+		U.img("shade_left", x, y, w * 0.72, h, { 8, 11, 12, 0.62 })
+		U.img("shade_low", x, y + h - 110, w, 110, { 8, 11, 12, 0.72 })
+		U.corners(x, y, w, h, if on then C.amber else C.night)
+		words(clock(hour), x + w - 24, y + 26, 24, C.white, "bold", "right")
 		if sun then
-			local wide = words(clock(if api.sky.dark(hour) then sun.up else sun.down), x + w - 24, y + 74, 20, color, "bold", "right")
-			U.img("sunset", x + w - 66 - wide, y + 68, 32, 32, color)
+			local dark = api.sky.dark(hour)
+			local wide = words(clock(if dark then sun.up else sun.down), x + w - 24, y + 70, 19, C.white, "plain", "right")
+			U.img(if dark then "sunrise" else "sunset", x + w - 64 - wide, y + 63, 32, 32, C.amber)
 		end
+		if not now then words("Das Spiel verrät gerade nichts.", x + 26, y + h - 48, 20, C.white, "plain", nil, w - 52) return end
+		local ty = y + 28
+		if now.temp then words(now.temp .. "°", x + 24, ty, 58, C.white, "bold") ty += 80 end
+		U.img(now.sign, x + 22, ty - 9, 42, 42)
+		words(now.words, x + 76, ty, 23, C.white, "bold", nil, w - 260)
+		local next_ = api.sky.outlook()
+		if next_ then words(next_, x + 26, y + h - 42, 19, C.white, "plain", nil, w - 52) end
 	end
 	P.today = {
 		title = function(_: any)
@@ -392,19 +456,31 @@ return function(U: any)
 			return list
 		end,
 		draw = function(pg: any, x: number, y: number, w: number)
-			local function line(sign: string, color: any, small: string, big: string, on: boolean, right: string?, keep: number?): number
-				local lines = U.lines(small, w - 108 - (keep or 0), 18) -- keep: that much is needed beside it
-				local h = 86 + #lines * 28
+			local list_ = cards()
+			local high, low, gap = if #list_ > 5 then 236 else 276, if #list_ > 5 then 88 else 96, if #list_ > 5 then 11 else 14 -- with a delivery on its way it gets a little tighter
+			-- A line to press: a sign, or the photo of a camper, small words over big ones, and at the right how far it is.
+			local function line(sign: string?, color: any, small: string, big: string, on: boolean, right: string?, model: string?): number
+				local h = low
 				U.card(x, y, w, h, on)
-				U.img(sign, x + 22, y + (h - 46) / 2, 46, 46, color)
-				for i, l in lines do words(l, x + 88, y + 24 + (i - 1) * 28, 18, C.grey, "plain") end
-				local far = if right then words(right, x + w - 22, y + h - 47, 19, C.grey, "plain", "right") + 16 else 0
-				words(big, x + 88, y + h - 50, 23, C.white, "bold", nil, w - 112 - far)
-				return y + h + 12
+				local tx = x + 90
+				if model then
+					U.photo(model, x, y, 136, h)
+					U.corners(x, y, 136, h, if on then C.amber else C.night, "left")
+					tx = x + 156
+				else
+					Draw.shape("circle", x + 16, y + h / 2 - 29, 58, 58, C.low)
+					U.img(sign :: string, x + 28, y + h / 2 - 17, 34, 34, color)
+				end
+				local far = if right then words(right, x + w - 50, y + h / 2 - 9, 19, C.grey, "plain", "right") + 16 else 0
+				U.img("right", x + w - 42, y + h / 2 - 13, 26, 26, if on then C.amber else C.dim)
+				local room = x + w - 56 - far - tx
+				words(small, tx, y + h / 2 - 24, 18, if model then color else C.grey, "plain", nil, room)
+				words(big, tx, y + h / 2 + 6, 23, C.white, "bold", nil, room)
+				return y + h + gap
 			end
-			for i, c in cards() do
+			for i, c in list_ do
 				local on = i == pg.at
-				if c[1] == "sky" then U.sky(x, y, w, on) y += 204
+				if c[1] == "sky" then U.sky(x, y, w, on, high) y += high + gap
 				elseif c[1] == "order" then
 					local o = api.garage.order()
 					y = line(if o.k == "mend" then "wrench" else "truck", C.amber, if o.k == "mend" then "Der Mechaniker wartet, bis du weg bist" else "Der Fahrer sucht einen Platz", if o.slot then api.garage.name_of(o.slot) else api.garage.model(o.model).short, on)
@@ -412,13 +488,19 @@ return function(U: any)
 					local e = if here.no then item("p" .. here.no) else nil
 					y = line("pin", STATES[here.state][3], STATES[here.state][1], if e then e.name elseif here.state == "ok" then "Campingplatz" elseif here.state == "city" then "Stadtgebiet" else "Freie Natur", on)
 				elseif c[1] == "tip" then
-					local e = c[3]
-					local at = y
-					y = line("star", C.amber, "Tipp für heute Nacht", e.name, on, U.metres(e.d), 130)
-					U.stars(e.value, x + w - 132, at + 21, 22)
+					local e, wide, h = c[3], 210, if #list_ > 5 then 142 else 160
+					U.card(x, y, w, h, on)
+					U.view(e, x, y, wide, h)
+					U.corners(x, y, wide, h, if on then C.amber else C.night, "left")
+					local tx, room = x + wide + 20, w - wide - 40
+					words("Tipp für heute Nacht", tx, y + h / 2 - 50, 18, C.amber, "bold", nil, room)
+					words(e.name, tx, y + h / 2 - 13, 23, C.white, "bold", nil, room)
+					U.stars(e.value, tx, y + h / 2 + 28, 23)
+					words(U.metres(e.d), x + w - 20, y + h / 2 + 31, 19, C.grey, "plain", "right")
+					y += h + gap
 				elseif c[1] == "camper" then
 					local m = c[3]
-					y = if m then line("rv", C.blue, A.camper_state(m), m.name, on, U.metres(m.d)) else line("rv", C.blue, "Noch kein Camper", "Zum Händler", on)
+					y = if m then line(nil, C.green, A.camper_state(m), m.name, on, U.metres(m.d), m.model) else line("rv", C.blue, "Noch kein Camper", "Zum Händler", on)
 				else
 					local list, m = A.check()
 					local bad = 0
@@ -430,22 +512,55 @@ return function(U: any)
 			end
 		end,
 	}
+	-- The game's wind is in metres a second.
+	local function wind(v: number): string return if tr.metric() then string.format("%d km/h", math.floor(v * 3.6 + 0.5)) else string.format("%d mph", math.floor(v * 2.23694 + 0.5)) end
 	P.weather = {
-		title = function(_: any) return "Wetter", api.sky.night() or "Das Spiel verrät gerade nichts.", C.grey end,
+		title = function(_: any)
+			return "Wetter", if api.sky.off_plan() then "Gerade ist es anders als geplant." else api.sky.night() or "Das Spiel verrät gerade nichts.", C.grey
+		end,
 		rows = function(_: any): { any } return {} end,
 		draw = function(_: any, x: number, y: number, w: number)
 			U.sky(x, y, w, false)
-			y += 204
-			for _, one in api.sky.hours() do
-				U.card(x, y, w, 78, false)
-				words(if one.ahead == 0 then "Jetzt" elseif tr.german() then one.hour .. " Uhr" else string.format("%d %s", (one.hour + 11) % 12 + 1, if one.hour % 24 < 12 then "AM" else "PM"), x + 22, y + 29, 20, C.grey, "bold")
-				U.img(one.sign, x + 140, y + 12, 54, 54)
-				words(one.words, x + 222, y + 29, 21, C.white, "plain", nil, w - 330)
-				if one.temp then words(one.temp .. "°", x + w - 24, y + 28, 23, C.white, "bold", "right") end
-				y += 88
+			y += 250
+			-- three small facts: the wind, the lowest it gets in the night, and the sun's other time of the day
+			local now, sun, tiles = api.sky.now(), api.sky.sun(), {}
+			if now and now.wind then table.insert(tiles, { "wind", wind(now.wind), "Wind" }) end
+			local cold: number? = nil
+			for _, one in api.sky.hours() do if one.temp and api.sky.dark(one.hour) then cold = math.min(cold or 999, one.temp) end end
+			if cold then table.insert(tiles, { "moon", cold .. "°", "nachts" }) end
+			if sun then
+				local dark = api.sky.dark((api.hour() or 0) + (api.try("CLOCK::GET_CLOCK_MINUTES", "->i32") or 0) / 60)
+				table.insert(tiles, if dark then { "sunset", clock(sun.down), "Untergang" } else { "sunrise", clock(sun.up), "Aufgang" })
 			end
-			local sun = api.sky.sun()
-			if sun then words(string.format(tr("Sonne von %s bis %s Uhr"), clock(sun.up), clock(sun.down)), x + w / 2, y + 16, 19, C.grey, "plain", "center", w) end
+			local wide = (w - (#tiles - 1) * 12) / math.max(1, #tiles)
+			for i, t in tiles do
+				local tx = x + (i - 1) * (wide + 12)
+				U.card(tx, y, wide, 88, false)
+				U.img(t[1], tx + 12, y + 26, 36, 36, C.amber)
+				words(t[2], tx + 56, y + 21, 20, C.white, "bold", nil, wide - 62)
+				words(tr(t[3]), tx + 56, y + 53, 18, C.grey, "plain", nil, wide - 62)
+			end
+			if #tiles > 0 then y += 106 end
+			local spans = api.sky.spans()
+			if #spans == 0 then return end
+			U.label("Die nächsten 24 Stunden", x, y)
+			y += 34
+			local lines, n, pieces = {}, 0, 0 -- as many as there is room for, and no more letters than the page may have
+			for i, one in spans do
+				local t = { if one.ahead == 0 then tr("Jetzt") else api.sky.oclock(one.from), if one.temp then one.temp .. "°" else "" }
+				pieces += #string.gsub(t[1] .. t[2] .. one.words, "[\x80-\xBF%s]", "") + 3
+				if i > math.min(8, (1062 - y) // 58) or pieces > 140 then break end
+				lines[i], n = t, i
+			end
+			U.card(x, y, w, n * 58 + 8, false)
+			for i = 1, n do
+				local one, ty = spans[i], y + 4 + (i - 1) * 58
+				if i > 1 then Draw.rect(x + 20, ty, w - 40, 1.5, C.line) end
+				words(lines[i][1], x + 22, ty + 20, 19, if one.ahead == 0 then C.amber else C.grey, "bold", nil, 92)
+				U.img(one.sign, x + 122, ty + 6, 46, 46)
+				local warm = if lines[i][2] == "" then 0 else words(lines[i][2], x + w - 22, ty + 19, 20, C.white, "bold", "right")
+				words(one.words, x + 186, ty + 20, 20, C.white, "plain", nil, w - 224 - warm)
+			end
 		end,
 	}
 end

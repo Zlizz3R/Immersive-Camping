@@ -3,8 +3,10 @@
 local B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
 local VALUE: { [number]: number } = {}
 for i = 1, 64 do VALUE[string.byte(B64, i)] = i - 1 end
--- marks of the game on a vehicle: the region where it was stolen, and that the game itself looks after it; no region has the name NOWHERE
-local NOTE, REGISTERED, NOWHERE = 0x0368AC64, 0x05C88851, 0x1234
+-- a mark of the game on a vehicle: the region where it was stolen; no region has the name NOWHERE
+local NOTE, NOWHERE = 0x0368AC64, 0x1234
+-- the number the game knows a vehicle by. Alone it says nothing: every vehicle you drive gets one, and a stored setup beside it.
+local NUMBER = 0x45EEBD7D
 
 return function(api: any): any
 	local L = {}
@@ -86,8 +88,18 @@ return function(api: any): any
 	function L.mine(h: string): boolean
 		return try("DECORATOR::DECOR_SET_STRING", "h,u32,u32->b", h, NOTE, NOWHERE) == true
 	end
+	-- A vehicle registered at Pay 'n' Spray stands for an entry in the inventory of Jason or Lucia, and nothing else does.
 	function L.registered(h: string): boolean
-		return try("DECORATOR::DECOR_EXIST_ON", "h,u32->b", h, REGISTERED) == true and try("DECORATOR::DECOR_GET_BOOL", "h,u32->b", h, REGISTERED) == true
+		local inventory, entry = buffer.create(16), buffer.create(16)
+		try("ENTITY::_GET_INFO_FOR_ITEM_ON_ENTITY", "h,buf,buf->", h, inventory, entry)
+		local of = buffer.readu32(inventory, 0)
+		return of ~= 0 and of ~= 0xFFFFFFFF
+	end
+	-- Its number, the same after a load and after Scooter Bros has brought it; nil: it isn't registered.
+	function L.papers(h: string): number?
+		if not L.registered(h) then return nil end
+		local n = try("DECORATOR::DECOR_GET_INT", "h,u32->i32", h, NUMBER)
+		return if type(n) == "number" and n ~= 0 and n ~= -1 then n % 0x100000000 else nil
 	end
 	return L
 end

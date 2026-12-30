@@ -500,7 +500,7 @@ return function(api: any, hands: any): any
 		local list = GESTURES[who]
 		Clips.play(api.me(), list.dict, (list :: any)[what], { upper_body = true, secondary = true, blend_in = 0.3, blend_out = 0.4 })
 	end
-	M.petting = require("camp_life_petting")(api, { walk = hands.walk, face = face, small = function() gesture("stroke") end, on_feet = function(): boolean return api.on_feet == nil or api.on_feet() end })
+	M.petting = require("camp_life_petting")(api, { walk = hands.walk, face = face, small = function(what: string) gesture(if what == "scold" then "scold" else "stroke") end, on_feet = function(): boolean return api.on_feet == nil or api.on_feet() end })
 	local function here(l: any): any
 		local px, py, pz = api.pos(api.me())
 		local x, y, z = api.pos(l.h)
@@ -543,9 +543,16 @@ return function(api: any, hands: any): any
 		if M.tier(p) >= 3 and (l.fear or 0) <= 0 then begin(l, "off", 3) face(l.h, api.me(), 3000) end
 	end
 	function M.scold(p: any, l: any, by_game: boolean?)
+		local scene = false -- squatting before it; then it backs off when you are done
 		if by_game then log("the game's harsh words: " .. hands.name(p)) else
-			face(api.me(), l.h, 800)
-			gesture("scold")
+			local g, lh = here(l), l.h
+			if g.d < 1.9 and M.petting.start(p.kind, lh, who == 2, "scold", function()
+				if l.h == lh and api.exists(lh) then step_back(here(l), 4, 1.0) begin(l, "off", 4) end
+			end) then scene = true
+			else
+				face(api.me(), l.h, 800)
+				gesture("scold")
+			end
 		end
 		local e, nat = of(p), nature(p)
 		local caught = l.act and l.act.trick or (l.sin or 0) > 0
@@ -558,8 +565,27 @@ return function(api: any, hands: any): any
 			change(p, -5 * nat.hurt)
 			l.fear = math.max(l.fear or 0, 12 * nat.hurt)
 		end
+		if scene then begin(l, "off", 14) return end
 		step_back(here(l), 4, if caught then 1.0 else 2.0)
 		begin(l, "off", 4)
+	end
+	-- A snack out of your hand: like stroking, and it counts like the bowl.
+	function M.from_hand(p: any, l: any)
+		if M.petting.start(p.kind, l.h, who == 2, "feed") then begin(l, "off", 14)
+		else
+			face(api.me(), l.h, 800)
+			gesture("stroke")
+			begin(l, "off", 5)
+			face(l.h, api.me(), 5000)
+		end
+	end
+	function M.feed(p: any, l: any)
+		if api.st().snacks < 1 then api.tell("Du hast keine Snacks mehr.") return end
+		api.st().snacks -= 1
+		api.keep()
+		M.from_hand(p, l)
+		earn(p, "fed", 3, 1)
+		l.fear = math.max(0, (l.fear or 0) - 20)
 	end
 	-- there: the animal as it is when the row is chosen
 	function M.rows(p: any, l: any, there: () -> any): { any }
@@ -570,7 +596,10 @@ return function(api: any, hands: any): any
 			local now = there()
 			if now and now.h and api.exists(now.h) then fn(p, now) end
 		end }) end
-		if d < 3.2 then row("Streicheln", M.stroke) end
+		if d < 3.2 then
+			row("Streicheln", M.stroke)
+			if api.st().snacks > 0 then row(string.format(tr("Snack geben (%d da)"), api.st().snacks), M.feed) end
+		end
 		if d < 15 then row("Loben", M.praise) row("Schimpfen", M.scold) end
 		return rows
 	end

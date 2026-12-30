@@ -1,6 +1,8 @@
 -- Immersive Camping: its own window, drawn with VISE's UI kit in the game's own letters, in the style of the GT Persistence app.
 -- Kinds: a list, a book to leaf through, cards to browse, a line to type a name in, and a scene, which another module draws
--- and works itself (arranging the camp). It is worked with the buttons the game's menus use; no key of its own. The game's list lost count when scrolled fast and its page was white on white, so neither is used.
+-- and works itself (arranging the camp), and a conversation: the answers you have, low in the middle. It is worked with the buttons the game's menus use; no key of its own. The game's list lost count when scrolled fast and its page was white on white, so neither is used.
+-- Since version 54 every window looks like the thing it is about (look; drawn by camp_life_pages). What is drawn here is what there was before:
+-- it is still shown when the pictures can't be had.
 local UI = require("ui_kit")
 local Draw, Input = UI.draw, UI.input
 
@@ -11,8 +13,10 @@ local WHITE, GREY, DIM = { 246, 247, 251, 1 }, { 158, 164, 184, 1 }, { 96, 101, 
 local AMBER, GREEN, INK = { 255, 179, 71, 1 }, { 116, 217, 146, 1 }, { 24, 20, 12, 1 }
 local PAPER, EDGE, PEN, RUST = { 236, 227, 205, 1 }, { 205, 190, 158, 1 }, { 56, 46, 36, 1 }, { 142, 66, 40, 1 }
 local LIST_W, LIST_MAX, ROW = 480, 8, 52
+local PHOTO_H = 296 -- a page's photo, and so much higher is a book that has some
 local BOOK_W, BOOK_H, BOOK_LETTERS = 720, 640, 215 -- the game draws only so many letters at once
 local CARDS_W, CARDS_H, CARDS_MAX = 960, 640, 7
+local TALK_W = 860
 
 return function(api: any): any
 	local M: any = {}
@@ -21,6 +25,7 @@ return function(api: any): any
 	local from: any = nil -- the view whose choice is being carried out
 	local title_next: string? = nil
 	local at: { number } = { 0, 0, 0 } -- where you stood when it opened
+	local Pages: any = nil
 
 	-- ---- letters ------------------------------------------------------------------------------------------------------
 
@@ -112,6 +117,7 @@ return function(api: any): any
 	local function open(v: any)
 		v.t = 0
 		view = v
+		if v.kind ~= "talk" and v.kind ~= "scene" and v.fresh ~= false then Pages.sound(if v.kind == "list" then "klick" else "papier") end
 		sense()
 		if not UI.is_open(F) then
 			at = { api.pos(api.me()) }
@@ -121,26 +127,29 @@ return function(api: any): any
 	-- What a list is called when nobody says: after what you chose to get there.
 	function M.called(title: string?) title_next = title end
 	-- note: one line under the title.
-	function M.list(rows: { any }, title: string?, note: string?)
+	-- look: what the list is written on (camp_life_pages); without one, what the list it was opened from is written on.
+	function M.list(rows: { any }, title: string?, note: string?, look: string?, about: any?)
 		local name = title or title_next or "Camp"
 		local old = from
 		local again = old ~= nil and old.kind == "list" and old.title == name -- the same one once more: the highlight stays
-		open({ kind = "list", title = name, note = note, rows = rows, i = if again then math.min(old.i, #rows) else 1, top = if again then old.top else 1,
+		if not look and old and old.kind == "list" then look = if old.look == "inhalt" then "anleitung" else old.look end
+		open({ kind = "list", title = name, note = note, look = look or if old and (old.kind == "scene" or old.kind == "grid") then "anleitung" else "zettel", about = about, rows = rows, i = if again then math.min(old.i, #rows) else 1, top = if again then old.top else 1,
 			parent = if again then old.parent else old })
 	end
-	-- pages: { heading, words, what the button says, what it does, tag = a price or the like }. paper: looks like a book.
-	local function leaves(pages: { any }): { any }
+	-- pages: { heading, words, what the button says, what it does, tag = a price or the like, picture = { file, u1, v1, u2, v2 } }. paper: looks like a book.
+	local function leaves(pages: { any }, most: number?): { any }
 		local list = {}
+		local MOST = most or BOOK_LETTERS
 		for _, p in pages do -- a page with too many letters becomes two
 			local part, n = {}, 0
 			local body = tr(p[2])
 			local function done(last: boolean)
-				table.insert(list, { head = p[1], text = table.concat(part, "\n\n"), button = if last then p[3] else nil, fn = if last then p[4] else nil, tag = p.tag, good = p.good })
+				table.insert(list, { head = p[1], text = table.concat(part, "\n\n"), button = if last then p[3] else nil, fn = if last then p[4] else nil, tag = p.tag, good = p.good, picture = p.picture, owned = p.owned, sketch = if #list > 0 and list[#list].from == p then nil else p.sketch, stamp = if last then p.stamp else nil, art = p.art, title = p.title, from = p })
 				part, n = {}, 0
 			end
 			for _, one in string.split(body, "\n\n") do
 				local c = letters(one)
-				if #part > 0 and n + c > BOOK_LETTERS then done(false) end
+				if #part > 0 and n + c > (if p.sketch then MOST * 0.55 else MOST) then done(false) end
 				table.insert(part, one)
 				n += c
 			end
@@ -149,25 +158,35 @@ return function(api: any): any
 		return list
 	end
 	-- first: the page it opens at; opened by a page of the same book it takes that one's place. turned: told the page whenever you leaf.
-	function M.book(pages: { any }, paper: boolean?, first: number?, turned: ((number) -> ())?): any
-		local list = leaves(pages)
+	-- look: "buch" the diary, "katalog" the catalogue (front: so many pages of it are in front of its sets), "karte" an animal's card.
+	function M.book(pages: { any }, paper: boolean?, first: number?, turned: ((number) -> ())?, look: string?, front: number?): any
+		local most = if look == "buch" then 620 elseif look then 2000 else nil
+		local list = leaves(pages, most)
 		local parent = from
-		if first and parent and parent.kind == "book" then parent = parent.parent end
-		local v = { kind = "book", pages = list, i = math.clamp(first or 1, 1, #list), paper = paper == true, parent = parent, turned = turned }
+		local again = first ~= nil and parent ~= nil and parent.kind == "book"
+		if again then parent = parent.parent end
+		local v = { kind = "book", pages = list, i = math.clamp(first or 1, 1, #list), paper = paper == true, parent = parent, turned = turned, look = look or if paper then "buch" else "karte", front = front, most = most }
+		if again and from and from.look == v.look then v.fresh, v.inks = false, from.inks end -- the same one, a page of it has changed
 		open(v)
 		return v
 	end
 	-- While it is open: other pages, and which one is shown.
 	function M.rewrite(v: any, pages: { any }, i: number)
-		v.pages = leaves(pages)
+		v.pages = leaves(pages, v.most)
 		v.i = math.clamp(i, 1, #v.pages)
 	end
 	function M.shows(v: any): boolean return v ~= nil and view == v end
+	function M.shown(v: any): boolean -- also under what was opened on top of it
+		local w = view
+		while w and w ~= v do w = w.parent end
+		return w ~= nil
+	end
 	-- tabs: { name, items = { { name, look, fn, ones = the ones there are of it, or what makes that list } } }
 	-- one: { line, place, text, tag = its price, called = its name, picture = { file, u1, v1, u2, v2 } }; fn gets the one that was chosen.
 	-- Every single one has a row of its own, by its name; what they are stands beside the first of them.
-	function M.cards(title: string, tabs: { any }, button: string)
-		open({ kind = "cards", title = title, tabs = tabs, tab = 1, i = 1, top = 1, button = button, parent = from })
+	-- may: whether it will work; then it is stamped first.
+	function M.cards(title: string, tabs: { any }, button: string, may: ((any) -> boolean)?)
+		open({ kind = "cards", may = may, title = title, tabs = tabs, tab = 1, i = 1, top = 1, button = button, parent = from })
 	end
 	-- The rows of a tab are made one kind at a time, one in every tick: all of them at once is more than a script may do in one go.
 	function M.more(tab: any): boolean
@@ -190,6 +209,16 @@ return function(api: any): any
 		if not row then return nil, nil, 0, 0 end
 		return row.item, row.one, #row.item.ones, row.k
 	end
+	-- Pictures to choose from. spec: { look = "seite" or "layout", items, i, and what that look wants (camp_life_pages) }; each item: { name, fn }. more: what "alt" opens.
+	function M.grid(spec: any): any
+		spec.kind, spec.i, spec.parent = "grid", spec.i or 1, from
+		if from and from.kind == "grid" then
+			spec.fresh = false
+			open(spec)
+			Pages.flip(spec, 1)
+		else open(spec) end
+		return spec
+	end
 	-- A line to type in. done: gets what was typed, never nothing.
 	function M.type(title: string, done: (string) -> (), max: number?)
 		open({ kind = "type", title = title, value = "", max = max or 12, done = done, parent = from })
@@ -200,6 +229,14 @@ return function(api: any): any
 		open(v)
 		return v
 	end
+	-- A conversation: rows are the answers, nil while somebody speaks. on: skip = go on at once, shut = the window went away without an answer.
+	function M.talk(name: string, rows: { any }?, on: any)
+		local i = 1
+		while rows and rows[i] and rows[i][3] and i < #rows do i += 1 end -- the first one that can be chosen
+		open({ kind = "talk", title = name, rows = rows, i = i, skip = on.skip, shut = on.shut })
+	end
+	function M.talking(): boolean return view ~= nil and view.kind == "talk" end
+	local function shut(v: any) if v and v.kind == "talk" and v.shut then local fn = v.shut v.shut = nil api.safe("talk", fn) end end
 	function M.resume(v: any) open(v) end
 	-- For a choice that comes to nothing: the window it was made in stays.
 	function M.stay() if from then view = from end end
@@ -220,7 +257,9 @@ return function(api: any): any
 		if want then pcall(vise.events.emit, "camp_life:typing") end
 	end
 	function M.close()
+		local v = view
 		view = nil
+		if v and v.kind == "talk" then v.shut = nil end
 		if UI.is_open(F) or M.also and M.also() then UI.close_all() end
 	end
 	-- For the tests: what is shown.
@@ -238,7 +277,11 @@ return function(api: any): any
 		local v = view
 		if not v then return end
 		view = v.parent
-		if view then view.t = 0 end
+		if view then
+			view.t = 0
+			if view.kind == v.kind and v.kind == "grid" then view.fresh = false Pages.flip(view, -1) else view.fresh = nil end
+		end
+		shut(v)
 	end
 	function M.accept()
 		local v = view
@@ -247,18 +290,30 @@ return function(api: any): any
 			local row = v.rows[v.i]
 			if not row or row[3] then return end
 			if row[1] == "Zurück" then M.back() return end
+			Pages.sound("klick")
 			carry_out(v, row[1], row[2])
+		elseif v.kind == "grid" then
+			local one = v.items[v.i]
+			if one and one.fn then Pages.sound("klick") carry_out(v, one.name, one.fn) end -- a place without anything to do: nothing happens
+		elseif v.kind == "talk" then
+			local row = if v.rows then v.rows[v.i] else nil
+			if row then if not row[3] then carry_out(v, v.title, row[2]) end elseif not v.rows and v.skip and v.t > 0.25 then v.skip() end
 		elseif v.kind == "book" then
 			local p = v.pages[v.i]
 			if p.fn then carry_out(v, p.head, p.fn) end
 		else
 			local item, one = M.card()
-			if one then carry_out(v, item[1], function() item.fn(one) end) end
+			if not one or v.stamp then return end
+			if v.may and v.may(one) and Pages.ink.count() > 0 then
+				v.stamp, v.then_do = 0, function() carry_out(v, item[1], function() item.fn(one) end) end
+				Pages.sound("stempel")
+			else carry_out(v, item[1], function() item.fn(one) end) end
 		end
 	end
 	-- On to the first one of the next kind; after the last kind the first again.
 	function M.other()
 		local v = view
+		if v and v.kind == "grid" and v.more then carry_out(v, "Mehr", v.more) return end
 		local item = M.card()
 		if not v or not item then return end
 		local rows = M.rows_of(v.tabs[v.tab])
@@ -327,15 +382,28 @@ return function(api: any): any
 		local v = view
 		if not v then return end
 		if v.kind == "book" then
+			local was = v.i
 			v.i = math.clamp(v.i + by, 1, #v.pages)
+			if v.i ~= was then
+				local same = if v.look == "katalog" then was > (v.front or 0) and v.i > (v.front or 0) and Pages.same_spread(was - v.front, v.i - v.front) else (was - 1) // 2 == (v.i - 1) // 2
+				if v.look ~= "karte" and not same then v.fresh = false Pages.flip(v, by) else Pages.sound("klick") end
+			end
 			if v.turned then v.turned(v.i) end
 		elseif v.kind == "cards" then v.tab, v.i, v.top = (v.tab - 1 + by) % #v.tabs + 1, 1, 1 end
 	end
 	function M.move(by: number)
 		local v = view
-		if not v or v.kind ~= "list" and v.kind ~= "cards" then return end
-		local n = if v.kind == "list" then #v.rows else #M.rows_of(v.tabs[v.tab])
+		if v and v.kind == "grid" then -- up and down a line, else one on
+			local step = if v.look == "layout" and math.abs(by) > 1 then by // 2 * 2 else by
+			local to = v.i + step
+			if to < 1 or to > #v.items then to = if math.abs(step) > 1 then v.i else (to - 1) % #v.items + 1 end
+			if to ~= v.i then v.i = to Pages.sound("klick") end
+			return
+		end
+		if not v or v.kind ~= "list" and v.kind ~= "cards" and not (v.kind == "talk" and v.rows) then return end
+		local n = if v.kind == "list" or v.kind == "talk" then #v.rows else #M.rows_of(v.tabs[v.tab])
 		if n > 0 then v.i = (v.i - 1 + by) % n + 1 end
+		if n > 1 then Pages.sound("klick") end
 	end
 	function F.update(self: any, dt: number): boolean
 		local v = view
@@ -344,7 +412,7 @@ return function(api: any): any
 		sense()
 		local x, y, z = api.pos(api.me())
 		local away = v.t > 0.5 and not scene_under() and (api.dist(x, y, z, at[1], at[2], at[3]) > 4 or v.t > 300)
-		if away or api.current_vehicle() then view = nil return false end
+		if away or api.current_vehicle() then view = nil shut(v) return false end
 		if v.kind == "scene" then
 			from = v
 			local ok, why = pcall(v.update, dt)
@@ -353,16 +421,27 @@ return function(api: any): any
 			return view ~= nil
 		end
 		if v.kind == "type" then type_in(v, dt) return view ~= nil end
-		if v.kind == "cards" then M.more(v.tabs[v.tab]) end
-		if Input.pressed("up") then M.move(-1) end
-		if Input.pressed("down") then M.move(1) end
-		if Input.pressed("left") or Input.pressed("tab_left") then M.turn(-1) end
-		if Input.pressed("right") or Input.pressed("tab_right") then M.turn(1) end
+		if v.kind == "cards" then
+			M.more(v.tabs[v.tab])
+			if v.then_do then
+				v.wait = (v.wait or 0.9) - dt
+				if v.wait <= 0 then local go = v.then_do v.then_do, v.stamp, v.wait = nil, nil, nil go() end
+				return view ~= nil
+			end
+		end
+		local line = if v.kind == "grid" and v.look == "layout" then 2 else 1
+		if Input.pressed("up") then M.move(-line) end
+		if Input.pressed("down") then M.move(line) end
+		if v.kind == "grid" then
+			if Input.pressed("left") or Input.pressed("tab_left") then M.move(-1) end
+			if Input.pressed("right") or Input.pressed("tab_right") then M.move(1) end
+		elseif Input.pressed("left") or Input.pressed("tab_left") then M.turn(-1)
+		elseif Input.pressed("right") or Input.pressed("tab_right") then M.turn(1) end
 		if Input.pressed("alt") then M.other() end
 		if Input.pressed("accept") then M.accept() elseif Input.pressed("back") then M.back() end
 		return view ~= nil
 	end
-	function F._closed(self: any) view = nil end
+	function F._closed(self: any) local v = view view = nil shut(v) end
 
 	-- ---- the picture ------------------------------------------------------------------------------------------------------------
 
@@ -396,6 +475,11 @@ return function(api: any): any
 	end
 	local function draw_book(v: any)
 		local p = v.pages[v.i]
+		if v.tall == nil then -- as high on every page, so that it does not jump while you leaf
+			v.tall = false
+			for _, one in v.pages do v.tall = v.tall or one.picture ~= nil and Draw.picture(one.picture[1]) ~= nil end
+		end
+		local BOOK_H = if v.tall then BOOK_H + PHOTO_H - 120 else BOOK_H
 		local x, y = (Draw.width() - BOOK_W) / 2, (Draw.height() - BOOK_H) / 2
 		local ink, soft, mark = WHITE, GREY, AMBER
 		if v.paper then
@@ -411,6 +495,11 @@ return function(api: any): any
 		if v.paper then Draw.rect(x + 56, y + 96, BOOK_W - 112, 2, EDGE) end
 		p.lines = p.lines or lines_of(p.text, BOOK_W - 112, 16)
 		local ly = y + 132
+		local photo = if p.picture then Draw.picture(p.picture[1]) else nil
+		if photo then
+			Draw.image(photo, x + 56, y + 118, PHOTO_H * 2, PHOTO_H, nil, { p.picture[2], p.picture[3], p.picture[4], p.picture[5] })
+			ly += PHOTO_H + 8
+		end
 		for _, line in p.lines do
 			if line == "" then ly += 16 else words(line, x + 56, ly, 16, ink) ly += 34 end
 		end
@@ -504,6 +593,13 @@ return function(api: any): any
 		end
 		hints(list, x + CARDS_W - 28, y + CARDS_H - 44, GREY)
 	end
+	-- The same choice as a plain list, when there are no pictures.
+	local function draw_grid(v: any)
+		local rows = {}
+		for _, one in v.items do table.insert(rows, { one.name }) end
+		v.plain = v.plain or { top = 1 }
+		draw_list({ rows = rows, title = v.title or "Camp aufbauen", i = v.i, top = v.plain.top })
+	end
 	local function draw_type(v: any)
 		local w, h = 620, 236
 		local x, y = (Draw.width() - w) / 2, (Draw.height() - h) / 2
@@ -517,15 +613,52 @@ return function(api: any): any
 		if v.t % 1 < 0.6 then Draw.rect(x + 50 + wide, y + 112, 3, 32, AMBER) end
 		hints({ { "accept", "Fertig" }, { "back", if Input.device() == "keyboard" then "Löschen" else "Zurück" } }, x + w - 28, y + h - 44, GREY)
 	end
+	local function upper(text: string): string return (string.gsub(string.upper(text), "\xC3[\xA4\xB6\xBC]", { ["ä"] = "Ä", ["ö"] = "Ö", ["ü"] = "Ü" } :: any)) end
+	local function draw_talk(v: any)
+		local w, x = TALK_W, (Draw.width() - TALK_W) / 2
+		local low = Draw.height() - 252 -- the game's subtitle is below that
+		if not v.rows then hints({ { "accept", "Weiter" } }, x + w, low - 26, GREY) return end
+		if not v.lines then
+			v.lines, v.high = {}, 0
+			for k, row in v.rows do v.lines[k] = lines_of(row[1], w - 72, 14) v.high += 18 + 24 * #v.lines[k] + 6 end
+		end
+		local h = 56 + v.high + 42
+		local y = low - h
+		-- as the game writes over its picture: no box, only a shade behind the words, and what is chosen is a white bar with dark letters
+		Draw.shape("soft", x - 90, y - 60, w + 180, h + 130, { 0, 0, 0, 0.72 })
+		Draw.rect(x + 16, y + 6, w - 32, h - 6, { 8, 9, 12, 0.42 })
+		words(upper(v.title), x + 36, y + 20, 15, WHITE, "condensed", nil, w - 72)
+		Draw.rect(x + 36, y + 41, w - 72, 1.5, { 255, 255, 255, 0.32 })
+		local ry = y + 52
+		for k, row in v.rows do
+			local on, high = k == v.i, 18 + 24 * #v.lines[k]
+			if on then Draw.rect(x + 16, ry, w - 32, high, if row[3] then { 255, 255, 255, 0.16 } else { 246, 247, 250, 1 }) end
+			for n, line in v.lines[k] do words(line, x + 36, ry + 14 + (n - 1) * 24, 14, if row[3] then GREY elseif on then { 14, 15, 20, 1 } else WHITE, if on then "bold" else "plain", nil, nil, true) end
+			ry += high + 6
+		end
+		hints({ { "accept", "Sagen" }, { "back", "Später" } }, x + w - 24, y + h - 32, GREY)
+	end
 	function F.draw(self: any, on_top: boolean)
 		local v = view
 		if not (v and on_top) then return end
 		local under = scene_under()
 		if under then under.draw(under == v) end
-		if v.kind == "list" then draw_list(v) elseif v.kind == "book" then draw_book(v) elseif v.kind == "type" then draw_type(v) elseif v.kind == "cards" then draw_cards(v) end
+		if v.kind == "scene" then return end
+		if v.kind ~= "talk" then
+			local more: any = nil
+			if v.kind == "cards" then
+				local item, one = M.card()
+				more = { rows = M.rows_of(v.tabs[v.tab]), item = item, one = one, head = head }
+			end
+			if Pages.draw(v, more) then return end
+		end
+		if v.kind == "grid" then draw_grid(v) return end
+		if v.kind == "list" then draw_list(v) elseif v.kind == "book" then draw_book(v) elseif v.kind == "type" then draw_type(v) elseif v.kind == "cards" then draw_cards(v) elseif v.kind == "talk" then draw_talk(v) end
 	end
 	-- For a scene: letters, the row of buttons, and where a place in the world is on the screen.
 	M.words, M.hints, M.input, M.draw, M.lines = words, hints, Input, Draw, lines_of
+	Pages = require("camp_life_pages")(api, Draw, hints, Input)
+	M.pages = Pages
 	M.look = { screen = SCREEN, card = CARD, white = WHITE, grey = GREY, amber = AMBER, dim = DIM, good = { 126, 214, 140, 1 }, bad = { 240, 110, 100, 1 } }
 	function M.on_screen(x: number, y: number, z: number): (number?, number?)
 		local place = UI.hooks.world_to_screen
@@ -567,6 +700,44 @@ return function(api: any): any
 		words(s.text, x, y - 8, 16, { 255, 255, 255, 1 }, "condensed")
 	end)
 
+	-- Two rings beside somebody, one for each trigger, as the game has them where you meditate: they fill with the breath. And the line at
+	-- the lower right that says how to stop. { { x, y, z }, { x, y, z }, stop = words }; full: 0 to 1
+	local breath: any, breath_full, breath_held = nil, 0, false
+	function M.breath(at: any?) breath = at end
+	function M.breathes(share: number, held: boolean) breath_full, breath_held = math.clamp(share, 0, 1), held end
+	UI.hud(function()
+		local place = UI.hooks.world_to_screen
+		if not breath or view or not place then return end
+		local board = Input.device() == "keyboard"
+		for i = 1, 2 do
+			local p = breath[i]
+			local sx, sy = place(p[1], p[2], p[3])
+			if not sx or not sy or sx < 0.02 or sx > 0.98 or sy < 0.03 or sy > 0.97 then continue end
+			local x, y = sx * Draw.width(), sy * Draw.height()
+			Draw.shape("circle", x - 29, y - 29, 58, 58, { 0, 0, 0, 0.45 })
+			Draw.shape("circle", x - 26, y - 26, 52, 52, { 255, 255, 255, if breath_held then 0.5 else 0.35 })
+			for k = 0, math.floor(breath_full * 44) - 1 do
+				local a = k / 44 * 2 * math.pi
+				Draw.shape("circle", x + math.sin(a) * 23.5 - 3, y - math.cos(a) * 23.5 - 3, 6, 6, { 238, 78, 150, 1 })
+			end
+			Draw.shape("circle", x - 21, y - 21, 42, 42, { 24, 24, 28, 0.95 })
+			if board then -- a mouse, with the button that is meant
+				Draw.round_rect(x - 9, y - 13, 18, 26, 8, { 255, 255, 255, 1 })
+				Draw.round_rect(x - 7, y - 11, 14, 22, 6, { 24, 24, 28, 1 })
+				Draw.rect(if i == 1 then x - 6 else x + 1, y - 9, 5, 9, { 255, 255, 255, 1 })
+			else words(if i == 1 then "LT" else "RT", x, y - 6, 12, { 255, 255, 255, 1 }, "bold", "center") end
+		end
+		if breath.stop then
+			local key = if board then tr("Leertaste") else "B"
+			local right, y = Draw.width() - 46, Draw.height() - 56
+			local w = Draw.measure(key, Draw.cap_size(11, "bold"), "bold") + 16
+			Draw.round_rect(right - w, y - 6, w, 25, 4, { 255, 255, 255, 1 })
+			words(key, right - w + 8, y + 1, 11, { 20, 20, 24, 1 }, "bold")
+			for _, d in { { 1.5, 1.5 }, { -1, 1 } } do words(tr(breath.stop), right - w - 12 + d[1], y - 2 + d[2], 16, { 0, 0, 0, 0.7 }, "condensed", "right") end
+			words(tr(breath.stop), right - w - 12, y - 2, 16, { 255, 255, 255, 1 }, "condensed", "right")
+		end
+	end)
+
 	-- Which button does what while a scene of the game runs that shows no lines of its own: at the lower edge, as { action, word }.
 	local below: { any }?, below_wide = nil, 0
 	function M.bar(list: { any }?) below = list end
@@ -582,9 +753,10 @@ return function(api: any): any
 
 	local after = 0
 	function M.tick(dt: number)
+		Pages.tick(dt, view)
 		hold(view ~= nil and view.kind == "type")
-		if UI.busy() then after = 1.5 elseif after > 0 then after -= dt elseif not sign and not below then return end -- the closing press is still let go
-		if below then sense() end
+		if UI.busy() then after = 1.5 elseif after > 0 then after -= dt elseif not sign and not below and not breath then return end -- the closing press is still let go
+		if below or breath then sense() end
 		UI.tick(dt)
 	end
 	M.kit = UI

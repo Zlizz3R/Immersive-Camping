@@ -1,3 +1,4 @@
+# Since 1.1.0 the zip is too big for the repository (100 MB is the most), then this does nothing. Before:
 # A pushed version tag (v1.0.0) becomes a release with the zip, the trailer and update.txt from the folder "release". Pushed again, it renews them and the text.
 # update.txt is what the mod itself reads: without it the versions out there never hear of this one.
 name: Release
@@ -16,6 +17,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           V="${GITHUB_REF_NAME#v}"; Z="release/Immersive-Camping-$V.zip"
+          if [ ! -f "$Z" ]; then echo "The zip is over 100 MB, so it is not in the repository: this release was made by hand, from the same files."; exit 0; fi
           if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release upload "$GITHUB_REF_NAME" "$Z" release/*.mp4 release/update.txt --clobber
             gh release edit "$GITHUB_REF_NAME" --title "Immersive Camping $V" --notes-file release/notes.md --latest

@@ -285,7 +285,7 @@ return function(api: any): any
 		local c = on.c
 		if not c.dirty then M.stop() return end
 		api.show({
-			{ string.format(tr("Speichern (%s)"), tr(api.templates.name(c.model) or "Standard")), function()
+			{ string.format(tr("Speichern (%s)"), tr(api.templates.label(c.model))), function()
 				local list = api.layout_now()
 				if list then api.templates.save(c.model, list, api.keep_standard(c.model), saved) else tell("Einen Moment noch.", 3) end
 			end },

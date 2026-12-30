@@ -24,7 +24,7 @@ return function(api: any): any
 		if not c.van then -- a caravan of yours standing by
 			for _, m in mine do
 				if m.van and m.h and m.slot ~= c.slot and m.d < 60 then
-					local on = api.coupled(h)
+					local on = api.coupled(h) or api.tow ~= nil and api.tow.holds(h) -- on the hook of the workshop the game knows nothing of it
 					add("hook", on, if on then "Wohnwagen hängt dran" else "Wohnwagen nicht gekuppelt")
 					break
 				end

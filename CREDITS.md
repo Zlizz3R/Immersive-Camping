@@ -13,9 +13,17 @@ App on the phone's screen (camp_life_handset.luau)
   the file. phone-kit itself credits vise-trailer (bagelshootingvertigo) and Palmshift (Piixell) for working it out.
 
 Voices (scripts\camp_life_voices)
-  Generated for this mod with Kokoro-82M by hexgrad, https://huggingface.co/hexgrad/Kokoro-82M
-  Apache License 2.0, https://www.apache.org/licenses/LICENSE-2.0
+  Generated for this mod with Qwen3-TTS, https://github.com/QwenLM/Qwen3-TTS, Apache License 2.0,
+  https://www.apache.org/licenses/LICENSE-2.0. Every voice was designed from a written description.
   The model itself is not part of this download. No real person and nothing from the game was recorded.
+
+Letters in the pictures of the menus (scripts\lib\camp_life_*.jpg, *.png)
+  Archivo, Instrument Serif, Cutive Mono, Dancing Script: SIL Open Font License 1.1, https://openfontlicense.org
+  Coming Soon: Apache License 2.0
+  The fonts themselves are not part of this download, only pictures drawn with them.
+
+Map in the app and on paper
+  Drawn for this mod: coast, hills and roads were measured in the game itself.
 
 Places (camp_life_places.luau, camp_life_city.luau, camp_life_karte.png)
   "GTA VI Landmarks Data" by gtadb.org and contributors, https://map.gtadb.org

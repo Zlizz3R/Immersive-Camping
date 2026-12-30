@@ -106,7 +106,7 @@ return function(api: any): any
 			local h = api.live(n).h
 			local x, y, z = s.x, s.y, s.z
 			if h and api.exists(h) then x, y, z = api.pos(h) else h = nil end
-			table.insert(list, { slot = n, model = s.model, name = name_of(n), called = st().names[n] ~= nil, own = is_own(n), van = is_van(n), lost = s.lost == 1, camp = s.camp == 1,
+			table.insert(list, { slot = n, model = s.model, name = name_of(n), called = st().names[n] ~= nil, own = is_own(n), van = is_van(n), lost = s.lost == 1, camp = s.camp == 1, reg = s.reg ~= nil,
 				x = x, y = y, z = z, d = away(x, y, z), h = h, used = s.used, job = if order and order.slot == n then order.k else nil, selling = selling[n] == true })
 		end
 		table.sort(list, function(a, b) return if a.own ~= b.own then a.own else a.used > b.used end)
@@ -257,6 +257,22 @@ return function(api: any): any
 		log(string.format("paid out %d, %d stay with the dealer", amount - left, left))
 		st().credit += left
 	end
+	-- Up to version 53 there were things to fix to a camper ("Ausbau"). They are in the camp now, sold in the catalogue: what was paid for them comes back, once.
+	local FITTED = { solar = 2400, boards = 900, luggage = 600, dish = 750, flamingo = 350, gator = 350, wheel = 800, cans = 250, stacks = 1600, horns = 400, flag_us = 200, flag_le = 200, lights = 500 }
+	function M.refund()
+		local sum = 0
+		for _, n in api.slots do
+			local t = vise.storage.get("mounts_" .. n)
+			if type(t) == "table" and type(t.has) == "string" then
+				for key in string.gmatch(t.has, "[%w_]+") do sum += FITTED[key] or 0 end
+			end
+			if t ~= nil then vise.storage.set("mounts_" .. n, nil) end
+		end
+		if sum == 0 then return end
+		pay_out(sum)
+		log("the fittings are no more, paid back " .. sum)
+		api.tell(string.format(tr("Der Ausbau am Camper steht jetzt als Zubehör im Campingkatalog. Du bekommst %s zurück."), money(sum)), 9)
+	end
 	-- How a price is paid: the dealer's credit first, then the account, the rest in cash.
 	function M.split(price: number): { credit: number, bank: number, cash: number, left: number }
 		local b, p = api.purse()
@@ -286,6 +302,7 @@ return function(api: any): any
 		local c = M.one(slot)
 		if not c then return false, "Den gibt es nicht mehr." end
 		if c.lost then return false, "Er ist Schrott." end
+		if c.reg then return false, "Den bringt dir Scooter Bros." end
 		if c.h and c.h == api.current_vehicle() then return false, "Du sitzt gerade drin." end
 		if c.d < NEAR_M then return false, "Er steht gleich hier." end
 		local price, free = M.quote(slot)
@@ -315,7 +332,7 @@ return function(api: any): any
 	-- One you found becomes yours for good, for the fee the game takes for that model.
 	function M.register(slot: string): (boolean, string)
 		local c = M.one(slot)
-		if not c or c.own then return false, "Er gehört dir schon." end
+		if not c or c.own or c.reg then return false, "Er gehört dir schon." end
 		if order and order.slot == slot then return false, "Er ist gerade unterwegs." end
 		local new = nil
 		for _, n in api.slots do if not new and is_own(n) and is_van(n) == c.van and st()[n].model == "" then new = n end end
@@ -330,7 +347,7 @@ return function(api: any): any
 		return true, "Zugelassen. Er gehört jetzt dir."
 	end
 	function M.sell_price(slot: string): number
-		return if is_own(slot) and st()[slot].lost ~= 1 then math.floor(models[st()[slot].model].price * SOLD_FOR) else 0
+		return if is_own(slot) and st()[slot].lost ~= 1 and not st()[slot].reg then math.floor(models[st()[slot].model].price * SOLD_FOR) else 0
 	end
 	local function gone(slot: string)
 		selling[slot] = nil
@@ -341,7 +358,7 @@ return function(api: any): any
 		if not c then return false, "Den gibt es nicht mehr." end
 		if c.job then return false, "Er ist gerade unterwegs." end
 		if selling[slot] then selling[slot] = nil return true, "Du behältst ihn." end
-		if not c.own or c.lost then gone(slot) return true, "Er steht nicht mehr in deiner Liste." end
+		if not c.own or c.lost or c.reg then gone(slot) return true, "Er steht nicht mehr in deiner Liste." end
 		if c.h and c.h == api.current_vehicle() then return false, "Steig erst aus." end
 		selling[slot] = true
 		return true, if c.h then "Er wird abgeholt, sobald du weg bist." else "Verkauft."

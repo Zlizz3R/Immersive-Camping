@@ -44,6 +44,19 @@ function M.write(list: { any }, tight: boolean?): string
 	return (if small then "*" else "=") .. table.concat(out)
 end
 -- known: the furniture there is; what is not in it is left out. nil: this was not written by write.
+-- Up to version 60 the engine floated beside the hook of its hoist, in every camp that came with one: where it still stands as we put it, it goes to the hook.
+local HOIST, ENGINE = 107, 108
+function M.hang(list: { any }): { any }
+	for _, h in list do
+		if h[1] ~= HOIST then continue end
+		local function at(along: number): (number, number) return h[2] + math.sin(h[4]) * along, h[3] - math.cos(h[4]) * along end
+		local x, y = at(0.45)
+		for _, e in list do
+			if e[1] == ENGINE and math.abs(e[5] - h[5] - 0.75) < 0.03 and math.abs(e[2] - x) + math.abs(e[3] - y) < 0.05 then e[2], e[3] = at(0.743) e[5] = h[5] + 0.95 end
+		end
+	end
+	return list
+end
 function M.read(text: string, known: { any }): { any }?
 	local list, head = {}, string.sub(text, 1, 1)
 	local size = if head == "*" then 8 elseif head == "=" then 10 else 0
@@ -64,6 +77,6 @@ function M.read(text: string, known: { any }): { any }?
 		end
 		if known[f[1]] then table.insert(list, { f[1], (f[2] - 3200) / 100, (f[3] - 3200) / 100, (f[4] - 3200) / 100, f[5] / 100 }) end
 	end
-	return list
+	return M.hang(list)
 end
 return M

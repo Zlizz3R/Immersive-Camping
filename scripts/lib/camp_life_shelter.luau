@@ -189,7 +189,7 @@ return function(api: any): any
 				if not told[one.called] and (try > 6 or not (told[one.first] or told[one.second])) then break end
 			end
 			told[one.first], told[one.second], told[one.called], used[one.seed] = true, true, true, true
-			one.coat = order[if coats > 0 and each then (i - 1) % coats + 1 else i]
+			one.coat = if coats > 0 then order[(i - 1) % coats + 1] else nil -- more of them than coats: the coats begin again
 			list[i] = one
 		end
 		waiting[kind] = list

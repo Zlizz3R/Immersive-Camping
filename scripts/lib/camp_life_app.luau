@@ -6,17 +6,20 @@
 --
 -- It is drawn on the handset's own screen (camp_life_handset). Where that can't be had, the same pages come smaller, on a phone
 -- drawn beside the game. The game draws only so many pieces at once for all mods, every letter is one. So everything that is no
--- letter comes from one sheet (werkzeug/app_bogen.py), and no page may need more than 300.
+-- letter comes from one sheet (tools/app_bogen.py) or is a photo (tools/app_fotos.py), and no page may need more than 300.
 local SPOT = require("camp_life_app_bogen")
 local Handset = require("camp_life_handset")
 local has_photos, PHOTOS = pcall(require, "camp_life_camper_photos") -- taken in the game; a silhouette until there is one
 if not has_photos then PHOTOS = {} end
 local tr = require("camp_life_text")
-local SHEET, STARS = "lib/camp_life_app.png", "lib/camp_life_sterne.png"
+local SHEET, STARS, PLACES = "lib/camp_life_app.png", "lib/camp_life_sterne.png", "lib/camp_life_app_plaetze.jpg"
+-- Pine, amber and cream. night is the colour of the page itself: the corners of a photo that lies on it are painted with it.
 local C = {
-	card = { 40, 46, 90, 0.94 }, on = { 70, 78, 138, 1 }, white = { 248, 244, 232, 1 }, grey = { 176, 183, 214, 1 }, dim = { 112, 119, 160, 1 },
-	amber = { 255, 179, 71, 1 }, ink = { 34, 24, 12, 1 }, green = { 116, 217, 146, 1 }, red = { 246, 108, 104, 1 }, blue = { 122, 172, 250, 1 }, night = { 22, 25, 54, 1 },
+	card = { 31, 40, 40, 1 }, on = { 45, 59, 57, 1 }, low = { 23, 30, 31, 1 }, line = { 52, 65, 63, 1 }, white = { 247, 243, 231, 1 }, grey = { 172, 183, 177, 1 }, dim = { 104, 118, 113, 1 },
+	amber = { 255, 178, 72, 1 }, ink = { 30, 22, 10, 1 }, green = { 126, 214, 142, 1 }, red = { 246, 114, 100, 1 }, blue = { 124, 180, 248, 1 }, night = { 16, 21, 22, 1 }, black = { 8, 11, 12, 1 },
 }
+-- Where the best of a place's photo is, 0 (left) to 1: that much is kept when only a piece of it is shown.
+local BEST = { 0.82, 0.8, 0.55, 0.45, 0.2, 0.6, 0.4, 0.5, 0.78, 0.15, 0.5, 0.45, 0.2, 0.7, 0.35, 0.4, 0.35, 0.25, 0.4, 0.75, 0.5, 0.5, 0.35, 0.5, 0.35, 0.55, 0.7 }
 -- A page, in units: the handset's glass is 1080 of them high. On a screen of 1080 lines it is about 650 lines high, so letters
 -- need capitals of 18 units and more; the game's own apps have 20 for small print and 28 for headings.
 local W_, H_, EDGE = 618, 1080, 24
@@ -54,7 +57,7 @@ return function(api: any): any
 		local c = fits[key]
 		if not c then
 			local wide = Draw.measure((string.gsub(string.gsub(text, "ß", "ss"), "\xC3[\x84\x96\x9C]", "O")), Draw.cap_size(cap * size, face), face) / size
-			c = if wide > max then math.min(cap, math.max(least, cap * max / wide * 0.98)) else cap
+			c = if wide > max then math.min(cap, math.max(least, cap * max / wide * 0.96)) else cap
 			fits[key] = c
 			kept_n += 1
 		end
@@ -71,40 +74,80 @@ return function(api: any): any
 		if p then Pen.image(p, x, y, w, h, color, SPOT[name]) end
 		return p ~= nil
 	end
-	-- A card with round corners: of the full width, half or a quarter of it.
-	function U.card(x: number, y: number, w: number, h: number, on: boolean?, color: any)
-		local c = color or if on then C.on else C.card
+	-- A card with round corners: of the full width, half or a quarter of it. on: it is the chosen one, with a bright edge.
+	local function slab(x: number, y: number, w: number, h: number, c: any)
 		local kind = if w > 420 then "full" elseif w > 200 then "half" else "third"
 		if not U.img(kind .. "_top", x, y, w, 20, c) then Pen.rect(x, y, w, h, c) return end
-		Pen.rect(x, y + 20, w, h - 40, c)
+		if h > 40 then Pen.rect(x, y + 20, w, h - 40, c) end
 		U.img(kind .. "_low", x, y + h - 20, w, 20, c)
 	end
-	function U.photo(model: string, x: number, y: number, w: number, h: number)
+	function U.card(x: number, y: number, w: number, h: number, on: boolean?, color: any)
+		if on then slab(x - 4, y - 4, w + 8, h + 8, C.amber) end
+		slab(x, y, w, h, color or if on then C.on else C.card)
+	end
+	-- Round corners for what was just drawn: painted over it in the colour it lies on. which: "left" for only those two.
+	function U.corners(x: number, y: number, w: number, h: number, color: any, which: string?, r: number?)
+		local r = r or 20
+		U.img("corner_tl", x, y, r, r, color)
+		U.img("corner_bl", x, y + h - r, r, r, color)
+		if which == "left" then return end
+		U.img("corner_tr", x + w - r, y, r, r, color)
+		U.img("corner_br", x + w - r, y + h - r, r, r, color)
+	end
+	-- A camper; back: what it lies on, then it gets round corners.
+	function U.photo(model: string, x: number, y: number, w: number, h: number, back: any, r: number?)
 		local p = PHOTOS[model]
 		local sheet = if p then Draw.picture(string.format("lib/camp_life_camper_%d.jpg", p[1])) else nil
 		if sheet then
-			Pen.image(sheet, x, y, w, h, nil, { (p[2] * 409 + 2) / 2048, (p[3] * 204 + 2) / 1024, (p[2] * 409 + 407) / 2048, (p[3] * 204 + 202) / 1024 })
-			return
+			local u, v, uw, vh = p[2] * 409 + 2, p[3] * 204 + 2, 405, 200
+			if w / h > 405 / 200 then vh = 405 * h / w v += (200 - vh) * 0.45 else uw = 200 * w / h u += (405 - uw) / 2 end
+			Pen.image(sheet, x, y, w, h, nil, { u / 2048, v / 1024, (u + uw) / 2048, (v + vh) / 1024 })
+		else
+			Pen.rect(x, y, w, h, C.low)
+			local m, fit = api.garage.model(model), math.min(w, h * 2)
+			if m then U.img(string.lower(m.short), x + (w - fit) / 2 + fit * 0.04, y + (h - fit / 2) / 2 + fit * 0.02, fit * 0.92, fit * 0.46, C.dim) end
 		end
-		Pen.rect(x, y, w, h, C.night)
-		local m = api.garage.model(model)
-		if m then U.img(string.lower(m.short), x + w * 0.04, y + h * 0.04, w * 0.92, h * 0.92, C.dim) end
+		if back then U.corners(x, y, w, h, back, nil, r) end
 	end
+	-- A place as it looks; one you have still to find only shows that there is something, one of your own a tent.
+	function U.view(e: any, x: number, y: number, w: number, h: number, back: any, r: number?)
+		local sheet = if e.no and not e.secret then Draw.picture(PLACES) else nil
+		if sheet then
+			local cw, ch = 682, 227
+			local uw, vh = math.min(cw, ch * w / h), math.min(ch, cw * h / w)
+			local u = (e.no - 1) % 3 * 683 + math.clamp((BEST[e.no] or 0.5) * cw - uw / 2, 1, math.max(1, cw - uw - 1))
+			local v = (e.no - 1) // 3 * 227 + (ch - vh) / 2
+			Pen.image(sheet, x, y, w, h, nil, { u / 2048, (v + 1) / 2048, (u + uw - 1) / 2048, (v + vh - 1) / 2048 })
+		else
+			local p, s = Draw.picture(SHEET), SPOT[if e.secret then "secret" else "own"]
+			if not p then Pen.rect(x, y, w, h, C.low) return end
+			local part = math.min(1, w / h / 3) * (s[3] - s[1]) / 2
+			local mid = (s[1] + s[3]) / 2
+			local cut = math.min(1, 3 * h / w) * (s[4] - s[2]) / 2
+			local deep = (s[2] + s[4]) / 2
+			Pen.image(p, x, y, w, h, nil, { mid - part, deep - cut, mid + part, deep + cut })
+		end
+		if back then U.corners(x, y, w, h, back, nil, r) end
+	end
+	-- Small words over a part of a page.
+	function U.label(text: string, x: number, y: number, w: number?) U.words(text, x + 4, y, 18, C.amber, "bold", nil, w) end
 	-- Five stars, filled up to the value; two pieces, however many there are.
 	function U.stars(value: number, x: number, y: number, h: number)
 		local p = Draw.picture(STARS)
 		if not p then U.words(string.format("%d/5", math.round(value)), x, y, h * 0.7, C.amber, "bold") return end
-		Pen.image(p, x, y, h * 5, h, C.dim, { 0, 0.5, 1, 1 })
+		Pen.image(p, x, y, h * 5, h, C.dim, { 0, 0, 1, 0.5 })
 		Pen.image(p, x, y, h * value, h, C.amber, { 0, 0, value / 5, 0.5 })
 	end
-	-- Something to press: words at the left, what it costs or the like at the right. off: it can't be done now.
+	-- Something to press: a sign and words at the left, what it costs or the like at the right. off: it can't be done now.
 	U.BUTTON = 72
-	function U.button(text: string, value: string?, x: number, y: number, w: number, on: boolean, off: boolean?)
+	function U.button(text: string, value: string?, x: number, y: number, w: number, on: boolean, off: boolean?, sign: string?)
 		local color = if on then C.ink elseif off then C.dim else C.white
 		if not U.img("button", x, y, w, 72, if on then C.amber else C.card) then Pen.rect(x, y, w, 72, if on then C.amber else C.card) end
 		if value then
+			local left = if sign then 72 else 24
+			if sign then U.img(sign, x + 22, y + 19, 34, 34, if on then C.ink elseif off then C.dim else C.amber) end
 			local right = if value == "" then 0 else U.words(value, x + w - 24, y + 26, 20, if on then C.ink elseif off then C.dim else C.amber, "bold", "right", w * 0.42)
-			U.words(text, x + 24, y + 25, 22, color, "bold", nil, w - 64 - right)
+			U.words(text, x + left, y + 25, 22, color, "bold", nil, w - 40 - left - right)
 		else U.words(text, x + w / 2, y + 25, 22, color, "bold", "center", w - 40) end
 	end
 	-- Words over several lines; where it goes on below them.
@@ -119,10 +162,10 @@ return function(api: any): any
 	end
 	-- The small thing at the top right that says what is shown; chosen with up, changed with left and right.
 	function U.chip(text: string, on: boolean)
-		local x, y = W_ - EDGE - 200, 34
-		if not U.img("chip", x, y, 200, 46, if on then C.amber else C.card) then Pen.rect(x, y, 200, 46, if on then C.amber else C.card) end
+		local x, y = W_ - EDGE - 200, 40
+		if not U.img("chip", x, y, 200, 46, if on then C.amber else C.on) then Pen.rect(x, y, 200, 46, if on then C.amber else C.on) end
 		local color = if on then C.ink else C.white
-		U.img("filter", x + 18, y + 11, 24, 24, color)
+		U.img("filter", x + 18, y + 11, 24, 24, if on then C.ink else C.amber)
 		U.words(text, x + 52, y + 14, 18, color, "bold", nil, 134)
 	end
 	-- Where a button at the very bottom goes, on the pages without the row of buttons; and where a page with that row ends.
@@ -159,6 +202,7 @@ return function(api: any): any
 	end
 	function A.say(text: string, bad: boolean?) toast = { text = text, t = 5, bad = bad } end
 	function A.done(ok: boolean, text: string) A.say(text, not ok) end
+	function A.hush() toast = nil end
 
 	local mode = "overlay" -- or "handset"
 	local raised, mission = false, false -- the phone was taken out for the app; a mission was running already when it opened
@@ -221,17 +265,14 @@ return function(api: any): any
 	-- ---- the picture ------------------------------------------------------------------------------------------------------------------
 
 	local function bottom()
-		local x, y = EDGE, 1000
+		Pen.rect(0, 988, W_, H_ - 988, C.low)
+		Pen.rect(0, 988, W_, 2, C.line)
+		local wide = W_ / #TABS
 		for i, t in TABS do
-			if i == A.tab then
-				if not U.img("tab", x, y, 200, 60, C.amber) then Pen.rect(x, y, 200, 60, C.amber) end
-				U.img(t[3], x + 20, y + 14, 32, 32, C.ink)
-				U.words(t[2], x + 62, y + 20, 20, C.ink, "bold", nil, 122)
-				x += 200
-			else
-				U.img(t[3], x + 92.5 / 2 - 18, y + 12, 36, 36, C.grey)
-				x += 92.5
-			end
+			local mid, on = (i - 0.5) * wide, i == A.tab
+			if on and not U.img("nav", mid - 38, 998, 76, 40, C.amber) then Pen.rect(mid - 38, 998, 76, 40, C.amber) end
+			U.img(t[3], mid - 16, 1002, 32, 32, if on then C.ink else C.grey)
+			U.words(t[2], mid, 1048, 18, if on then C.amber else C.grey, if on then "bold" else "plain", "center", wide - 8)
 		end
 	end
 	local function paint()
@@ -240,18 +281,21 @@ return function(api: any): any
 		local def = P[pg.id]
 		local title, small, color, chip = def.title(pg)
 		title = tr(title)
-		local room = if chip then U.width - 216 else U.width -- a long name gets smaller letters
-		local cap = U.fit(title, 30, "bold", room, 20)
-		U.words(title, EDGE + 2, 36 + (30 - cap) / 2, cap, C.white, "bold", nil, room)
-		if small then U.words(small, EDGE + 2, 86, 20, color or C.grey, "plain", nil, U.width - 4) end
+		local left = if #A.stack > 0 then EDGE + 36 else EDGE + 2
+		if #A.stack > 0 then U.img("left", EDGE - 8, 34, 36, 36, C.amber) end -- there is a way back
+		local room = W_ - EDGE - left - (if chip then 212 else 0) -- a long name gets smaller letters
+		local cap = U.fit(title, 32, "bold", room, 20)
+		U.words(title, left, 36 + (32 - cap) / 2, cap, C.white, "bold", nil, room)
+		if small then U.words(small, left, 86, 20, color or C.grey, "plain", nil, W_ - EDGE - left - (if chip then 212 else 0)) end
 		def.draw(pg, EDGE, 126, U.width)
 		if #A.stack == 0 then bottom() end
 		if toast then
-			local lines = U.lines(toast.text, U.width - 60, 20)
-			local h = 40 + #lines * 36 - 16
-			local y = (if #A.stack == 0 then U.FOOT else U.low()) - 14 - h
-			U.card(EDGE, y, U.width, h, false, if toast.bad then { 132, 48, 52, 1 } else { 40, 92, 70, 1 })
-			for i, line in lines do U.words(line, W_ / 2, y + 20 + (i - 1) * 36, 20, C.white, "plain", "center") end
+			local lines = U.lines(toast.text, U.width - 104, 20)
+			local h = 44 + #lines * 36 - 16
+			local y = (if #A.stack == 0 then 974 else U.low() - 14) - h
+			U.card(EDGE, y, U.width, h, false, if toast.bad then { 122, 44, 40, 1 } else { 40, 92, 62, 1 })
+			U.img(if toast.bad then "warn" else "check", EDGE + 20, y + h / 2 - 20, 40, 40, if toast.bad then { 255, 196, 186, 1 } else { 178, 240, 190, 1 })
+			for i, line in lines do U.words(line, EDGE + 78, y + 22 + (i - 1) * 36, 20, C.white, "plain") end
 		end
 	end
 	function F.draw(self: any, on_top: boolean)

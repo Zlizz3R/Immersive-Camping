@@ -6,7 +6,10 @@ local ROLE = 0x257E5BAC -- "jason": who goes to bed. Lucia gets that part too: t
 local GO_ON, SLEEP = 0xDB78C9B2, 0xEEFA61FF -- the scene waits for this word; the other one means: asleep
 local LEAVE = 0x11EFB101 -- set before the word: up again without having slept
 -- the numbers of the lines, which also say the button, and the game's words for them
-local L_SLEEP, L_BACK, L_ALARM, L_GO = 0xE3F63A64, 0x7576AE41, 0x10E20AB0, 0x4C059837
+local L_SLEEP, L_BACK, L_ALARM, L_GO, L_PHONE = 0xE3F63A64, 0x7576AE41, 0x10E20AB0, 0x4C059837, 0xA313F24D
+local INPUT_PHONE, RAISE_S, COMES_S = 0x4CF871D0, 0.15, 2.5
+-- The alarm lies on the d-pad, where the phone and the calls of its assistant are as well: while the alarm is set these are held back.
+local DPAD = { INPUT_PHONE, 0x0F39B3D4, 0x972F8D1E, 0xE8342FF2, 0x580C4473, 0xF1301666, 0xAC4BD4F1 }
 local T_SLEEP, T_UP, T_ALARM, T_BACK, T_UNTIL = 0x07782097, 0x881E7C2F, 0xEBAAD40A, 0x847AFB8A, 0x6C32BEEA
 -- Where the body lies in the scene, seen from where the scene is put: across, along (the head is further along), above the floor.
 local LIES = { x = 0.31, y = -0.45, z = 0.60 }
@@ -27,7 +30,9 @@ return function(api: any): any
 	local now: any = nil -- { scene, state, t, ped, v, bed, lines, wake }
 	local Tent = require("camp_life_tent")(api)
 
-	function M.on(): boolean return now ~= nil end
+	local room: any = nil -- { v, bed, ped, t, lines, bar, let_go }: you are in the tent, whether you sit or sleep there
+
+	function M.on(): boolean return now ~= nil or room ~= nil end
 	local function words(text: string?) -- the game's label for "sleep until ..." says ours while the lines are up
 		if not text then try("VISE::_CLEAR_TEXT_LABEL", "u32->b", T_UNTIL) return end
 		local s = api.tr(text)
@@ -39,6 +44,10 @@ return function(api: any): any
 		if n.lines then n.lines:close() end
 		n.lines = if list then Stock.lines(list) else nil
 	end
+	local function phone_out(): boolean
+		local ok, on = pcall(function() return if api.phone_out then api.phone_out() else (vise.gameui :: any).phone.is_open() end)
+		return ok and on == true
+	end
 	local function over(why: string)
 		local n = now
 		if not n then return end
@@ -47,6 +56,11 @@ return function(api: any): any
 		words(nil)
 		if n.scene then n.scene:stop() end
 		log("bed: " .. why)
+		if room then -- back to sitting in the tent
+			room.t = 0
+			if not n.down or why == "slept" and Tent.rest_over() then return end
+			room = nil
+		end
 		Tent.stop()
 		if n.eye then
 			try("CAMERA::RENDER_SCRIPT_CAMS", "b,b,i32,b,b,i32->", false, false, 0, true, false, 0)
@@ -82,7 +96,93 @@ return function(api: any): any
 		api.clips.play(n.ped, string.format(CLIP, if try("PED::IS_PED_MALE", "h->b", n.ped) == true then "male" else "female"), "base", { loop = true, blend_in = 0.1, seated = true })
 		if not n.eye then look(n) end
 	end
-	function M.stop() over("called off") end
+	-- ---- in the tent ------------------------------------------------------------------------------------------------------------
+
+	local ROOM_S = 0.8 -- until you are asked what now
+	local USE = 0xF2BB78BB -- the use action
+	local function down(what: string, key: string): boolean
+		local ok, r = pcall(function() return (vise.input :: any)[what](key) end)
+		return ok and r == true
+	end
+	local function ask(on: boolean)
+		local r = room
+		if r.lines then r.lines:close() r.lines = nil end
+		if r.bar then r.bar = nil api.window.bar(nil) end
+		r.asked = on
+	end
+	local function leave()
+		local r = room
+		if not r then return end
+		ask(false)
+		room = nil
+		log("out of the tent")
+		Tent.stop()
+		if exists(r.ped) then
+			try("ENTITY::DETACH_ENTITY", "h,b,b->", r.ped, false, false) -- sitting, you are fixed to it
+			try("ENTITY::SET_ENTITY_ROTATION", "h,v3,i32,b->", r.ped, 0, 0, api.heading(r.v) + (r.bed.sh or 0), 2, true)
+		end
+		api.up(r.ped, r.v, r.bed)
+	end
+	local function sit_down() ask(false) Tent.sit_down() room.t = 0 end
+	local function stand_up() ask(false) Tent.stand_up() room.t = 0 end
+	local function lie()
+		if not api.may_sleep() then return end
+		ask(false)
+		local r = room
+		if not M.start(r.v, r.bed) then -- the game has no choice of hours to offer: out, and the old way
+			leave()
+			api.old_way(r.v, r.bed)
+		end
+	end
+	-- Into the tent: you sit on the air bed, or walk about in the large one, until you lie down or go out again.
+	function M.enter(v: string, bed: any): boolean
+		if now or room then return false end
+		room = { v = v, bed = bed, ped = api.me(), t = 0, let_go = false }
+		Tent.enter(room.ped, v)
+		log("into the tent")
+		return true
+	end
+	local function tick_room(dt: number)
+		local r = room
+		r.t += dt
+		Tent.sitting(dt)
+		if r.ped ~= api.me() or not exists(r.v) or try("ENTITY::IS_ENTITY_DEAD", "h->b", r.ped) == true or try("PED::IS_PED_RAGDOLL", "h->b", r.ped) == true or api.wanted and api.wanted() then
+			if now then over("not there any more") end
+			leave()
+			return
+		end
+		if now or r.t < ROOM_S then return end
+		if phone_out() then -- the same in the tent
+			if r.asked then ask(false) end
+			r.t = ROOM_S - 0.4
+			return
+		end
+		local where = Tent.where()
+		if r.asked and r.where ~= where then ask(false) end -- to the bed, or away from it
+		if not r.asked then
+			ask(true)
+			r.let_go, r.where = false, where
+			local list: { any } = {}
+			if where ~= "walk" then table.insert(list, { what = if where == "bed" then L_GO else L_SLEEP, text = "Hinlegen", fn = lie }) end -- the line for the alarm is not shown in here
+			if where == "bed" then table.insert(list, { what = L_SLEEP, text = "Hinsetzen", fn = sit_down }) end
+			if where == "sit" and Tent.can_stand() then table.insert(list, { what = L_BACK, text = "Aufstehen", last = true, fn = stand_up })
+			else table.insert(list, { what = L_BACK, text = "Zelt verlassen", last = true, fn = leave }) end
+			r.lines = Stock.lines(list)
+			if not r.lines and api.window then -- the game shows none: ours
+				r.bar = true
+				api.window.bar(if where == "walk" then { { "leave", "Zelt verlassen", "F" } } else { { "accept", "Hinlegen", "E" }, { "leave", "Zelt verlassen", "F" } })
+			end
+		end
+		local out = api.wants_out()
+		local use = r.bar and (down("is_down", "E") or down("pad_is_down", "A") or try("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, USE) == true)
+		if not r.let_go then r.let_go = not out and not use return end -- what was down as you came in counts once it was let go
+		local one = r.lines and r.lines:pressed()
+		if out then leave() elseif use and r.where ~= "walk" then lie() elseif one then api.safe("tent", one.fn) end
+	end
+	function M.stop()
+		if now then over("called off") end
+		leave()
+	end
 
 	-- The place of the scene, so that its bed is this one: x, y, z of the mattress and h, all as the camper sees them.
 	local function put(n: any)
@@ -148,7 +248,11 @@ return function(api: any): any
 		words(WAKE[n.wake][2])
 		n.state = "alarm"
 		lines(n, {
-			{ what = L_ALARM, label = T_ALARM, fn = function() n.wake = n.wake % #WAKE + 1 second(n) end },
+			{ what = L_ALARM, label = T_ALARM, fn = function()
+				if n.t - (n.turned or -1) < 0.4 then return end -- held down it would spin through the hours
+				n.wake, n.turned = n.wake % #WAKE + 1, n.t
+				second(n)
+			end },
 			{ what = L_GO, label = T_UNTIL, fn = function()
 				if not api.may_sleep() then return end
 				lines(n, nil)
@@ -167,6 +271,7 @@ return function(api: any): any
 		n.state = "awake"
 		lines(n, {
 			{ what = L_SLEEP, label = T_SLEEP, fn = function() second(n) end },
+			{ what = L_PHONE, text = "Handy", fn = function() lines(n, nil) n.raise, n.pressed = 0, 0 end },
 			{ what = L_BACK, label = T_UP, last = true, fn = function()
 				lines(n, nil)
 				n.state, n.t = "leaving", 0
@@ -204,9 +309,11 @@ return function(api: any): any
 		return true
 	end
 	function M.tick(dt: number)
+		if room then tick_room(dt) end
 		local n = now
 		if not n then return end
 		n.t += dt
+		if n.state == "alarm" and n.lines then for _, a in DPAD do try("PAD::DISABLE_CONTROL_ACTION", "i32,u32,b->", 0, a, true) end end
 		if n.ped ~= api.me() or not exists(n.v) or try("ENTITY::IS_ENTITY_DEAD", "h->b", n.ped) == true then over("you are not there any more") return end
 		if n.state == "loading" then
 			if n.scene:loaded() then
@@ -248,6 +355,26 @@ return function(api: any): any
 		end
 		if n.t > 0.6 and not n.scene:running() then over(n.state) return end
 		if not n.bed.bare then no_pillows(n, dt) end
+		-- With the phone in the hand its buttons are the phone's: our lines are on the same ones, and "back" in an app was "get up" too.
+		if n.state == "awake" then
+			local out = phone_out()
+			if n.raise then
+				n.raise += dt
+				-- the line for it lies on the same button and would take the press: so it is gone first
+				if out or n.raise > COMES_S then n.raise, n.away = nil, 0
+				elseif n.raise > 0.1 and (n.pressed < 6 or n.raise < 0.1 + RAISE_S) then n.pressed += 1 try("PAD::SET_CONTROL_VALUE_NEXT_FRAME", "i32,u32,f32->b", 0, INPUT_PHONE, 1.0) end -- unless the press itself did it
+			end
+			if out then
+				if n.lines then lines(n, nil) end
+				n.away = 0
+				return
+			elseif n.raise then return
+			elseif not n.lines then
+				n.away = (n.away or 0) + dt
+				if n.away > 0.4 then first(n) end
+				return
+			end
+		end
 		if n.state == "lying down" and n.t > LINES_S then first(n)
 		elseif n.state == "night" and not n.slept and n.t > NIGHT_S then
 			n.slept = true

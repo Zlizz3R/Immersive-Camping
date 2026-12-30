@@ -5,6 +5,8 @@
 -- it, on a keyboard G, H, R and E, on a pad the ones that go with them. While you look at a person there is one line for setting
 -- the animals with you on them. It has arrow up, for the game's own lines (greet, provoke) and those of other mods take the rest.
 local PRAISE, SCOLD, COME, STROKE, SIC = 0xFA7CD27F, 0x7C4E820A, 0xE3F63A64, 0x63364687, 0xA313F24D
+-- Beside a person there are four buttons. Two are the game's own (greet, insult); these are the other two and then the one of the insult.
+local FOR_PEOPLE = { STROKE, PRAISE, SCOLD, COME }
 local FAR_M, BESIDE = 9, 0.45 -- how far away it may be, and how far beside the middle of the picture (radians); close by it may be further
 local SURE = 0.15 -- an animal so near to the middle of the picture is meant, and not the person behind it
 local LOOK_S, GIVE_UP = 0.15, 3
@@ -74,6 +76,21 @@ return function(api: any, hands: any): any
 		local text = if at_it then (if name then string.format(tr("Aus, %s"), name) else "Aus!") else (if name then string.format(tr("Fass, %s"), name) else "Fass!")
 		return { { what = SIC, text = text, fn = if at_it then hands.call_off else function() hands.sic(who) end } }, text
 	end
+	-- Beside a person: what the camp has to say to them, and below that the animals with you. The game's own two lines (friendly or not) stay where they are.
+	local function person_rows(who: string, pack: { any }): ({ any }, string)
+		local list, key = {}, ""
+		for i, r in hands.rows_for(who) do
+			if not FOR_PEOPLE[i] then break end
+			key ..= r[1] .. "|"
+			table.insert(list, { what = FOR_PEOPLE[i], text = r[1], fn = r[2] })
+		end
+		if #pack > 0 and hands.victim() == who then
+			local sic, more = sic_rows(who, pack)
+			table.insert(list, sic[1])
+			key ..= more
+		end
+		return list, key
+	end
 	function M.tick(dt: number) -- every frame
 		if failed >= GIVE_UP then return end
 		if open then
@@ -88,9 +105,15 @@ return function(api: any, hands: any): any
 		if M.focusing() and not api.busy() and not api.current_vehicle() then
 			p, l, d, off = M.target()
 			local pack = hands.pack()
-			if #pack > 0 and (not p or off > SURE) then
-				local who = hands.victim()
-				if who then p, list, key = who, sic_rows(who, pack) end
+			if not p or off > SURE then
+				local who = if hands.person then hands.person() else nil
+				if who then
+					local rows, more = person_rows(who, pack)
+					if #rows > 0 then p, list, key = who, rows, more end
+				elseif #pack > 0 then
+					who = hands.victim()
+					if who then p, list, key = who, sic_rows(who, pack) end
+				end
 			end
 		end
 		if not p then shut() return end

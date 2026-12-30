@@ -188,45 +188,47 @@ return function(api: any): any
 	M.goal = waypoint
 	function M.go(i: number) waypoint(PLACES[i][1], PLACES[i][2], PLACES[i][3]) end
 	function M.title(): string return string.format(tr("Campingplätze (%d von %d)"), count(), #PLACES) end
+	-- The map on the table: where you are, every place you found and your own ones, with a pin each. What is chosen is shown beside it.
+	local function forget(o: any)
+		local at = table.find(api.st().own_places, o)
+		if at then table.remove(api.st().own_places, at) api.keep() map_t = 0 api.quiet("Platz vergessen.", 3) end
+	end
+	local function note_here()
+		local nx, ny = api.pos(api.me())
+		if #api.st().own_places >= OWN_MAX then tell(string.format(tr("Mehr als %d eigene Plätze gehen nicht."), OWN_MAX)) return end
+		if add_own(nx, ny, false) then map_t = 0 api.quiet("Platz gemerkt. Er ist auf der Karte.") end
+	end
+	function M.sketch(i: number): any -- its drawing, as in the diary: six to a sheet
+		local k = (i - 1) % 6
+		return { string.format("camp_life_skizzen_%d.jpg", (i - 1) // 6 + 1), k % 2 * 0.5, k // 2 / 3, k % 2 * 0.5 + 0.5, k // 2 / 3 + 1 / 3 }
+	end
 	function M.menu()
-		local rows: { any } = {}
-		if count() < #PLACES then
-			table.insert(rows, { "Nächsten unentdeckten suchen", function() M.tip() end })
-		end
-		if count() > 0 then
-			table.insert(rows, { "Entdeckte Plätze", function()
-				local list = {}
-				for i, p in PLACES do if found(i) then table.insert(list, { p[1], function() waypoint(p[1], p[2], p[3]) end }) end end
-				show(list)
-			end })
-		end
-		local own = api.st().own_places
-		if #own > 0 then
-			table.insert(rows, { "Eigene Plätze", function()
-				local list = {}
-				for i, o in own do table.insert(list, { own_name(i), function()
-					show({
-						{ "Ziel setzen", function() waypoint(own_name(i), o.x, o.y) end },
-						{ "Vergessen", function()
-							local at = table.find(api.st().own_places, o)
-							if at then table.remove(api.st().own_places, at) api.keep() map_t = 0 api.quiet("Platz vergessen.", 3) end
-						end },
-						{ "Zurück", function() end },
-					})
-				end }) end
-				show(list)
-			end })
-		end
 		local x, y = api.pos(api.me())
-		if not place_at(x, y) and not own_at(x, y) then
-			table.insert(rows, { "Diesen Platz merken", function()
-				local nx, ny = api.pos(api.me())
-				if #api.st().own_places >= OWN_MAX then tell(string.format(tr("Mehr als %d eigene Plätze gehen nicht."), OWN_MAX)) return end
-				if add_own(nx, ny, false) then map_t = 0 api.quiet("Platz gemerkt. Er ist auf der Karte.") end
-			end })
+		local new = not place_at(x, y) and not own_at(x, y)
+		local here = place_at(x, y)
+		local items: { any } = { { name = if new then "Diesen Platz merken" else "Dein Standort", x = x, y = y, kind = "here", verb = if new then "Merken" else nil, fn = if new then note_here else nil,
+			title = "Dein Standort", words = if here and found(here) then tr(PLACES[here][1]) .. "." elseif new then "Gefällt es dir hier? Dann merk dir den Platz, und er bekommt eine Nadel auf der Karte." else "Diesen Platz kennst du schon.", sketch = if here and found(here) then M.sketch(here) else nil } }
+		for i, p in PLACES do
+			if found(i) then
+				local nights = if api.diary then api.diary.nights(i) else 0
+				table.insert(items, { name = p[1], x = p[2], y = p[3], kind = if p.site then "site" else "wild", verb = "Ziel setzen", fn = function() waypoint(p[1], p[2], p[3]) end, sketch = M.sketch(i), stamp = if p.site then "platz" else "fremd",
+					words = if api.diary then api.diary.about(i) else "", nights = nights, far = dist(x, y, 0, p[2], p[3], 0) })
+			end
 		end
-		table.insert(rows, { "Zurück", function() end })
-		show(rows)
+		for i, o in api.st().own_places do
+			table.insert(items, { name = own_name(i), x = o.x, y = o.y, kind = "own", verb = "Ziel setzen", fn = function() waypoint(own_name(i), o.x, o.y) end, far = dist(x, y, 0, o.x, o.y, 0),
+				words = "Diesen Platz hast du selbst gefunden und gemerkt.", forget = function() forget(o) end })
+		end
+		local view: any
+		local function more()
+			local rows: { any } = {}
+			if count() < #PLACES then table.insert(rows, { "Nächsten unentdeckten suchen", function() M.tip() end }) end
+			local one = view.items[view.i]
+			if one and one.forget then table.insert(rows, { string.format(tr("%s vergessen"), one.name), one.forget }) end
+			table.insert(rows, { "Zurück", function() end })
+			show(rows, "Karte", M.title(), "karte")
+		end
+		view = api.window.grid({ look = "karte", title = "Karte", note = M.title(), items = items, i = 1, more = more })
 	end
 	function M.clear() look, told, stood, map_t = nil, nil, nil, 0 end
 	function M.encode(s: any): string

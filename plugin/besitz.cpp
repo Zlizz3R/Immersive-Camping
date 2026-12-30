@@ -13,6 +13,9 @@
 // asks for the kettlebell among the things of the map, does not find it and gives up. It is told which one is meant.
 // And a fifth: a workshop lets a camper in. Before the gate opens, the game asks whether the vehicle carries a certain tag; all four
 // campers do, and the gate stays shut. For them, and for this one question, the answer is no. Everything behind the gate is the game's.
+// The same question, asked in a second way, decides whether "Register" at Pay 'n' Spray takes a vehicle; it gets the same answer.
+// And a sixth: a bag you left in the camp comes back with what was in it. The game's command that puts a thing into an inventory wants a
+// record with the game's own heading, and a script can't make one.
 // For version 1.0.2.1 only.
 #include <vise.hpp>
 #ifndef NOMINMAX
@@ -389,10 +392,40 @@ std::uint64_t on_unpin(std::uint32_t id)
     return 0;
 }
 
+// ---- things for an inventory ----------------------------------------------------------------------------------------------
+// "camp_life:put" { q = "<inventory> <thing> <how many> <the four words of what it lies in> <place in it>" }, all in hex but the number, is
+// answered at once by "camp_life:put_says" { r = what the game says }. It is there three or four ticks later, or not: the script looks.
+
+constexpr std::uint64_t kPut = 0x03E89270; // INVENTORY::_INVENTORY_ADD_ITEM_BY_GUID(inventory, record)
+constexpr std::uint32_t kMoved = 0x9E01FDAB; // the reason: moved from one inventory to another
+struct Heading { std::uint64_t a, b, id; };
+struct Record { const Heading* heading; std::uint32_t reason, none[6], thing; std::int32_t n; std::uint32_t in[4], place, rest[2]; std::uint64_t extra; };
+static_assert(sizeof(Record) == 0x50 && offsetof(Record, thing) == 0x24 && offsetof(Record, in) == 0x2C && offsetof(Record, place) == 0x3C);
+constexpr Heading kHeading{0, 0, 0xD21B3990DF027728};
+Record g_record{};
+void VISE_CALL on_put(void*, vise_str_view_t, vise_str_view_t payload)
+{
+    const std::string_view p(payload.data, static_cast<std::size_t>(payload.len));
+    const auto from = p.find("\"q\":\"");
+    if (from == p.npos) return;
+    const std::string q(p.substr(from + 5, 120));
+    unsigned inventory = 0, thing = 0, in[4]{}, place = 0;
+    int n = 0;
+    char out[48] = "{\"r\":\"no\"}";
+    if (std::sscanf(q.c_str(), "%x %x %d %x %x %x %x %x", &inventory, &thing, &n, &in[0], &in[1], &in[2], &in[3], &place) == 8 && n > 0 && n <= 5000) {
+        g_record = Record{&kHeading, kMoved, {}, thing, n, {in[0], in[1], in[2], in[3]}, place, {}, 0};
+        std::uint64_t args[4] = {inventory, reinterpret_cast<std::uint64_t>(&g_record)}, result[4]{};
+        Ctx c{args, result, 2, 1};
+        if (call(kPut, &c)) std::snprintf(out, sizeof out, "{\"r\":\"%X\"}", static_cast<unsigned>(result[0]));
+    }
+    (void)g_host.emit_event("camp_life:put_says", out);
+}
+
 // ---- the workshop -----------------------------------------------------------------------------------------------------------
 
 constexpr std::uint64_t kAnyTag = 0x04A80E20; // VEHICLE::_DOES_VEHICLE_HAVE_ANY_TAG(vehicle, list), as the scripts call it
 constexpr std::uint8_t kAnyTagStart[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x38, 0x83, 0x79, 0x10, 0x00};
+constexpr std::uint64_t kAllTags = 0x04A80DB0; // VEHICLE::_DOES_VEHICLE_HAVE_ALL_TAGS(vehicle, list): asked before a vehicle can be registered
 constexpr std::uint64_t kModel = 0x03C0A460;  // ENTITY::GET_ENTITY_MODEL
 constexpr std::uint32_t kKeptOut = 0xD21F1E31; // the tag; its name is not known
 constexpr std::uint64_t kCampers[] = {0x21D5061307A28EDC, 0x071F190F26C024CC, 0x2D3AD15FD56BCBC0, 0x2559BA9E0E35B891}; // Journey, Moocher, Voyager, Trotter
@@ -400,26 +433,101 @@ struct Tags { void* kind; std::uint32_t count, room; std::uint64_t a, b; void* c
 static_assert(offsetof(Tags, first) == 0x28);
 using AnyTag = void(Ctx*);
 AnyTag* g_any_tag = nullptr;
-bool asks_for_it(const Ctx* c)
+AnyTag* g_all_tags = nullptr;
+bool asks_for_it(const Ctx* c, bool all)
 {
     __try {
         if (c->argc < 0) return false; // the game only wants to know the command's name
         const auto* const l = reinterpret_cast<const Tags*>(c->args[2]);
-        return l && l->count == 1 && l->first == kKeptOut;
+        if (!l || l->count < 1 || l->count > (all ? 8u : 1u)) return false; // "all of these": without the one it is no, whatever else is asked for
+        return std::find(&l->first, &l->first + l->count, kKeptOut) != &l->first + l->count;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-void on_any_tag(Ctx* c)
+// "camp_life:stay_out" { q = "<handle> <handle>" }, 32 hex digits each: these campers only stand in for registered ones at their camps. To
+// the game they are strangers; it would pay for them while the real one stays yours. So for them its own answer holds, and the gate
+// stays shut. "camp_life:kept_out" tells the script when one is asked about.
+struct Who { std::uint64_t a, b; };
+Who g_outside[4]{};
+std::atomic<int> g_outsides{0};
+int handles_of(vise_str_view_t payload, Who* out, int most) // { q = "<handle> <handle>" }; -1: nothing said
 {
-    const bool it = asks_for_it(c);
+    const std::string_view p(payload.data, static_cast<std::size_t>(payload.len));
+    const auto from = p.find("\"q\":\"");
+    if (from == p.npos) return -1;
+    const std::string q(p.substr(from + 5));
+    int n = 0;
+    for (std::size_t at = 0; n < most && at + 32 <= q.size(); at += 33) {
+        unsigned char one[16];
+        int k = 0;
+        for (unsigned v = 0; k < 16 && std::sscanf(q.c_str() + at + k * 2, "%2x", &v) == 1; ++k) one[k] = static_cast<unsigned char>(v);
+        if (k < 16) break;
+        std::memcpy(&out[n++], one, 16);
+    }
+    return n;
+}
+void VISE_CALL on_stay_out(void*, vise_str_view_t, vise_str_view_t payload)
+{
+    Who w[4]{};
+    const int n = handles_of(payload, w, 4);
+    if (n < 0) return;
+    g_outsides = 0;
+    std::copy(w, w + n, g_outside);
+    g_outsides = n;
+}
+bool stands_in(const std::uint64_t* who)
+{
+    for (int i = 0, n = g_outsides; i < n; ++i) if (g_outside[i].a == who[0] && g_outside[i].b == who[1]) return true;
+    return false;
+}
+void answer(Ctx* c, AnyTag* game, bool all)
+{
+    const bool it = asks_for_it(c, all);
     std::uint64_t who[4] = {it ? c->args[0] : 0, it ? c->args[1] : 0}, model[4]{}; // the answer may lie where the question was
-    g_any_tag(c);
+    game(c);
     if (!it || !c->result[0]) return;
     Ctx m{who, model, 2, 1};
     if (!call(kModel, &m) || std::find(std::begin(kCampers), std::end(kCampers), model[0]) == std::end(kCampers)) return;
+    if (stands_in(who)) {
+        static std::uint64_t last = 0;
+        if (const auto now = GetTickCount64(); now - last > 1000) { last = now; (void)g_host.emit_event("camp_life:kept_out", "{}", VISE_EVENT_EMIT_DEFERRED); }
+        return;
+    }
     c->result[0] = 0;
     static std::uint64_t said = 0;
     if (said != who[1]) { said = who[1]; g_host.log(VISE_LOG_INFO, "[besitz] a camper may into the workshop"); }
 }
+// ---- the lamps ----------------------------------------------------------------------------------------------------------------
+// The wheel with the radio has a page "vehicle": headlights, hazard lights, and on a pick-up with a light bar "lights" with the steps
+// automatic, off and on. For each of these the game asks whether the vehicle may do it, and for that one it asks for the light bar.
+// "camp_life:lamps" { q = "<handle> <handle>" }: these campers have lamps a mod has put on them, so for them the answer is yes. The step
+// is kept by the game, on the vehicle; the script looks and lights the lamps.
+constexpr std::uint64_t kMay = 0x0067E5B0; // (vehicle, action, where you sit, where the driver sits)
+constexpr std::uint8_t kMayStart[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x40};
+constexpr std::uint32_t kLamps = 0x76E383B7;
+using May = bool(void*, std::uint32_t, void*, void*);
+May* g_may = nullptr;
+std::atomic<void*> g_lit[6]{};
+bool on_may(void* vehicle, std::uint32_t action, void* seat, void* driver)
+{
+    const bool yes = g_may(vehicle, action, seat, driver);
+    if (yes || action != kLamps || !vehicle || seat != driver) return yes;
+    return std::any_of(std::begin(g_lit), std::end(g_lit), [&](const auto& one) { return one.load() == vehicle; });
+}
+void* entity_of(const Who& w)
+{
+    __try {
+        std::uint64_t h[2] = {w.a, w.b};
+        return w.a ? reinterpret_cast<Entity*>(g_base + kEntity)(h) : nullptr;
+    } __except (EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+void VISE_CALL on_lamps(void*, vise_str_view_t, vise_str_view_t payload)
+{
+    Who w[6]{};
+    if (handles_of(payload, w, 6) < 0) return;
+    for (int i = 0; i < 6; ++i) g_lit[i] = entity_of(w[i]);
+}
+void on_any_tag(Ctx* c) { answer(c, g_any_tag, false); }
+void on_all_tags(Ctx* c) { answer(c, g_all_tags, true); }
 } // namespace
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
@@ -427,7 +535,7 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     const vise::Host api(host);
     if (const auto st = api.check(); st != VISE_OK) return st;
     if (!api.has_hooks()) return VISE_ERR_NOT_SUPPORTED;
-    if (const auto st = vise::fill_info(info, "besitz", "1.6.0", "Camp Life"); st != VISE_OK) return st;
+    if (const auto st = vise::fill_info(info, "besitz", "1.8.0", "Camp Life"); st != VISE_OK) return st;
     vise_target_image_info_v1 im{};
     im.size = sizeof im;
     if (const auto st = host->target_image(host->ctx, &im); st != VISE_OK) return st;
@@ -449,8 +557,17 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (api.register_hook(kPinned, &on_pinned, &g_pinned, &bells[0]) != VISE_OK || api.register_hook(kGetPinned, &on_get_pinned, &g_get_pinned, &bells[1]) != VISE_OK
         || api.register_hook(kUnpin, &on_unpin, &g_unpin, &bells[2]) != VISE_OK || api.register_hook(kPin, &on_pin, &g_pin, &bells[3]) != VISE_OK)
         g_host.log(VISE_LOG_INFO, "[besitz] no workout at a mod's kettlebell: another mod is in its place");
+    vise_handle_t put{};
+    (void)api.subscribe_event("camp_life:put", &on_put, nullptr, &put);
+    vise_handle_t outside{};
+    (void)api.subscribe_event("camp_life:stay_out", &on_stay_out, nullptr, &outside);
+    vise_handle_t lamps{}, lit{};
+    if (api.register_hook(kMay, &on_may, &g_may, &lamps, kMayStart) == VISE_OK) (void)api.subscribe_event("camp_life:lamps", &on_lamps, nullptr, &lit);
+    else g_host.log(VISE_LOG_INFO, "[besitz] no switch for a camper's lamps: another mod is in its place");
     vise_handle_t shop{};
     if (api.register_hook(kAnyTag, &on_any_tag, &g_any_tag, &shop, kAnyTagStart) != VISE_OK) g_host.log(VISE_LOG_INFO, "[besitz] no campers in the workshop: another mod is in its place");
+    vise_handle_t papers{};
+    if (api.register_hook(kAllTags, &on_all_tags, &g_all_tags, &papers) != VISE_OK) g_host.log(VISE_LOG_INFO, "[besitz] no papers for campers: another mod is in its place");
     const auto st = api.register_hook(kClaim, &on_claim, &g_claim, &g_hook, kClaimStart);
     g_host.log(VISE_LOG_INFO, st == VISE_OK ? "[besitz] ready" : "[besitz] not possible here");
     return st;

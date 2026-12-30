@@ -1,11 +1,13 @@
-version 1.0.1
-zip Immersive-Camping-1.0.1.zip
-size 90979082
-list 90489285
-sha256 c5c9189bb1746413b11c3fc9e4cbeb2cdab78d768293ab79642c3cea7bb4df87
-en Campers go into Pay 'n' Spray and the tuning shops.
-en A real night in the tent.
-en Pet your animals with real movements.
-de Camper dürfen zu Pay 'n' Spray und in die Tuning-Werkstatt.
-de Eine echte Nacht im Zelt.
-de Tiere streicheln mit echter Bewegung.
+version 1.1.0
+zip Immersive-Camping-1.1.0.zip
+size 177142811
+list 176140399
+sha256 861cdb387a4dfea09a2e51fc94f75c4cb594d92904fefd48b6c46af923586f5c
+en A workshop at your camp, and towing.
+en 48 campers with spoken conversations.
+en Many fixes from your reports.
+en About 160 MB, it takes a moment.
+de Eine Werkstatt im Camp, und Wohnwagen ziehen.
+de 48 Camper mit gesprochenen Dialogen.
+de Viele Fehler behoben.
+de Rund 160 MB, das dauert etwas.

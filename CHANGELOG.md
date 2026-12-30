@@ -1,5 +1,29 @@
 # Changelog
 
+## 1.1.0
+
+For GTA VI 1.0.2.1, tested with Tequila 1.0.0 (ViceLauncher) and VISE 1.2.0.
+
+New
+- **A workshop at your camp.** An extension in the camping catalog, with a menu like the game's own tuning shops: suspension kits, 319 paints sorted by colour, wraps, bodywork, wheels, performance, exhaust effects, and things for the roof and the rear, from solar panels to an alligator. For all four campers. You see everything on your camper before you pay, exhaust smoke and flames too.
+- **Towing.** With a tow hitch from the workshop, a motorhome pulls the caravan. Its legs go up, its rear and brake lights go along, and it is still there after loading.
+- **Register your camper** at Pay 'n' Spray like any other car. Scooter Bros. then deliver it.
+- **Talk to everybody.** 48 campers with stories of their own, 27 rangers, the police and passers-by, with answers to choose from that matter later. All of it is spoken in English.
+- **Seven finished camps** for each camper to choose from: beach day, fishing camp, party night and more. Change them as you like.
+- **New menus:** a manual for setting up the camp, a real catalog, a travel diary, a notice board at the shelter. The app has a new map and a real 24-hour forecast.
+- Dumbbell training in the workout corner, meditating with the game's own scene, and a scene for the shower.
+
+Fixed, much of it reported by you. Thank you!
+- The Voyager stayed on its leg while it was towed.
+- The dumbbells could not be used.
+- The phone in bed: "back" also got you up.
+- The alarm shared its button with the phone.
+- The catalog said "load a save first" forever when VISE could not reach the saves. It now keeps its own file.
+- Buttons were missing on one side of the catalog.
+- When you walked away from the camp, somebody could get into your camper and drive off.
+- Some lines were German in the English version.
+- PlayStation controllers work in the app from VISE 1.2.0 on.
+
 ## 1.0.1
 
 For GTA VI 1.0.2.1, tested with Tequila 0.7.2 (ViceLauncher) and VISE 0.9.10.

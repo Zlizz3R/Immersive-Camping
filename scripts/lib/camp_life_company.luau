@@ -94,6 +94,7 @@ local CATS: { any } = {
 local CATS_EACH = 2 -- so many wait in each coat
 local ANY_COAT, FADE_S = "31979dc0", 0.7 -- the first coat has the same number for every breed
 local PETS_MAX, FIRST_S, BETWEEN_S = 4, 150, 300 -- seconds of real time until the first visit, and between two
+local STOP_M, TALK_M = 2.2, 3.2 -- how near an official comes to you, and from where you can answer: always more than the first
 local NONE = string.rep("\0", 16)
 
 return function(api: any): any
@@ -212,7 +213,24 @@ return function(api: any): any
 			log("coat of " .. c.name .. (if ready then " is on" else " did not come"))
 		end
 	end
+	local ON_FOOT_M = 9
+	local beside: string? = nil -- the camper of the last camp
 	local function walk(h: string, x: number, y: number, z: number, pace: number)
+		-- "By any means" is by car as well: whoever had a long way to go got into the camper and drove off with it. So a long way is
+		-- walked to a place beside the camper, as far beside it as need be: that command knows only feet.
+		-- Also when the camp has just been packed up: the camper still stands there. When you drive it yourself, nobody can take it.
+		local c = api.camp()
+		if c then beside = c.camper end
+		if beside and api.exists(beside) and beside ~= api.current_vehicle() then
+			local ax, ay = api.pos(h)
+			if dist(ax, ay, 0, x, y, 0) > ON_FOOT_M then
+				local ok, ox, oy, oz = pcall(api.N, "ENTITY::GET_OFFSET_FROM_ENTITY_GIVEN_WORLD_COORDS", "h,v3->v3", beside, x, y, z)
+				if ok and oz then
+					try("TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY", "h,h,v3,f32,i32,f32,b,b,b,b,b->", h, beside, ox, oy, oz, pace, -1, 1.0, true, false, false, false, false)
+					return
+				end
+			end
+		end
 		try("TASK::TASK_GO_TO_COORD_ANY_MEANS", "h,v3,f32,h,b,u32,f32->", h, x, y, z, pace, NONE, false, 0, -1.0)
 	end
 	local function roam(h: string, x: number, y: number, z: number, r: number)
@@ -229,12 +247,27 @@ return function(api: any): any
 	-- A name of the list is kept as its number. The ones you typed yourself, up to version 34, are kept as they are.
 	local function name_of(p: any): string return if type(p.name) == "string" then p.name else NAMES[p.name] or "Tier" end
 	M.name_of = name_of
+	-- Its coat. One that came to the camp had none written down up to version 47: it gets one by its number, always the same.
+	local function coat_of(p: any): number?
+		local list = COATS[p.kind]
+		if not list then return nil end
+		if p.coat and list[p.coat] then return p.coat end
+		return math.abs(p.seed or (if type(p.name) == "number" then p.name else 0)) % math.min(3, #list) + 1
+	end
+	-- The coat an animal wears just now.
+	local function worn_coat(kind: number, h: string): number?
+		local now = try("PED::_GET_EQUIPPED_OUTFIT_FOR_PED", "h->u32", h)
+		for i, c in COATS[kind] or {} do if tonumber(c[1], 16) == now then return i end end
+		return nil
+	end
 	local function kind_name(p: any): string
-		for _, c in CATS do if c[1] == p.kind and p.coat and table.find(c[3], p.coat) then return c[2] end end
+		local coat = coat_of(p)
+		for _, c in CATS do if c[1] == p.kind and coat and table.find(c[3], coat) then return c[2] end end
 		return KINDS[p.kind][2]
 	end
-	local function full(): boolean
+	local function full(quiet: boolean?): boolean
 		if #api.st().pets < PETS_MAX then return false end
+		if quiet then return true end
 		tell(string.format(tr("Mehr als %d Tiere kannst du nicht haben."), PETS_MAX))
 		return true
 	end
@@ -263,7 +296,7 @@ return function(api: any): any
 		return false
 	end
 	-- One that came to the camp costs a snack and nothing else.
-	local function feed_first(kind: number, h: string)
+	local function feed_first(kind: number, h: string, coat: number?)
 		if api.st().snacks < 1 then tell("Du hast keine Snacks, um es anzulocken.") return end
 		if full() then return end
 		api.st().snacks -= 1
@@ -273,7 +306,8 @@ return function(api: any): any
 			one = Shelter.about(kind, -math.random(Shelter.stories))
 			if not has_name(one.called) then break end
 		end
-		adopt({ kind = kind, name = one.name, seed = one.seed }, h)
+		local p = { kind = kind, name = one.name, seed = one.seed, coat = coat or worn_coat(kind, h) }
+		if adopt(p, h) and live[p] and live[p].h then live[p].fresh = false Pets.from_hand(p, live[p]) end
 	end
 	local function from_shelter(kind: number, one: any)
 		if full() then return end
@@ -323,15 +357,15 @@ return function(api: any): any
 				end
 				for _, p in api.st().pets do if p.kind == i and p.seed then yours[p.seed] = true end end
 				local function card(one: any)
-					one.line = string.format("%s, %s, %s", one.years, tr(what or k[2]), Shelter.sex(i))
+					one.line, one.what, one.sex = string.format("%s, %s, %s", one.years, tr(what or k[2]), Shelter.sex(i)), what or k[2], Shelter.sex(i)
 					one.place, one.tag = tr(one.home), "$" .. one.fee
 					local c = if one.coat then COATS[i][one.coat] else nil
 					if c then one.picture = { string.format("lib/camp_life_tiere_%d.jpg", c[3]), (c[4] * 409 + 2) / 2048, (c[5] * 204 + 2) / 1024, (c[4] * 409 + 407) / 2048, (c[5] * 204 + 202) / 1024 } end
 				end
 				for _, b in Pets.again(i) do -- back from you; it waits in front
-					if only and not table.find(only, b.p.coat or only[1]) then continue end
+					if only and not table.find(only, coat_of(b.p) or only[1]) then continue end
 					local one = table.clone(Shelter.about(i, b.p.seed or 1))
-					one.p, one.again, one.no, one.coat, one.called = b.p, b.again, b.no, b.p.coat, name_of(b.p)
+					one.p, one.again, one.no, one.coat, one.called = b.p, b.again, b.no, coat_of(b.p), name_of(b.p)
 					one.text = tr(if b.no then "Ist wieder hier und braucht erst einmal Ruhe." else "Ist wieder hier. Erinnert sich an dich.")
 					card(one)
 					yours[one.seed] = true
@@ -348,7 +382,7 @@ return function(api: any): any
 				for _, c in CATS do if c[1] == i then table.insert(tabs[2].items, { c[2], look, ones = function() return ones(c[3], c[2]) end, fn = take }) end end
 			else table.insert(tabs[if i <= 18 then 1 elseif i <= 20 then 2 elseif (k :: any).stray then 3 else 4].items, { k[2], look, ones = ones, fn = take }) end
 		end
-		api.window.cards("Tierheime", tabs, "Aufnehmen")
+		api.window.cards("Tierheime", tabs, "Aufnehmen", function(one: any): boolean return not full(true) and not (one.again and one.no) and api.bank(one.fee) >= one.fee end)
 	end
 	function M.menu(item: any)
 		local rows, pets = {}, api.st().pets
@@ -358,7 +392,7 @@ return function(api: any): any
 			table.insert(rows, { name_of(p) .. " (" .. tr(if Pets.away(p) then "weggelaufen" else kind_name(p)) .. ")", function() M.pet_menu(p) end })
 		end
 		if #pets < PETS_MAX then table.insert(rows, { "Tier aufnehmen", M.browse }) end
-		show(rows)
+		show(rows, "Deine Tiere", nil, "pass")
 	end
 	-- What the shelter wrote about it. The ones of older saves have no number: only what is said about their kind.
 	function M.page(p: any): { string }
@@ -410,13 +444,81 @@ return function(api: any): any
 		end
 		return nil, false
 	end
+	-- Whom you look at, also our own visitors. The game says so while you hold the button for it.
+	function M.person(): string?
+		local out = buffer.create(16)
+		for _, name in { "PLAYER::GET_PLAYER_TARGET_ENTITY", "PLAYER::GET_ENTITY_PLAYER_IS_FREE_AIMING_AT" } do
+			if try(name, "i32,buf->b", 0, out) == true then
+				local h = buffer.readstring(out, 0, 16)
+				if h ~= NONE and h ~= api.me() and api.exists(h) and try("PED::IS_PED_HUMAN", "h->b", h) == true and try("PED::IS_PED_DEAD_OR_DYING", "h,b->b", h, true) ~= true then return h end
+			end
+		end
+		return nil
+	end
+	local fed: { [string]: boolean }, asked: { [string]: boolean }, asked_at = {}, {}, -1e9
+	local function hand_over(h: string, name: string, more: () -> ())
+		if api.st().snacks < 1 then return end
+		api.st().snacks -= 1
+		api.keep()
+		fed[h] = true
+		tell(string.format(tr("%s freut sich über den Snack."), name), 4)
+		more()
+	end
+	-- What there is to say to that person: { { words, what it does } }, four at the most. Visitors at the camp, those who live there, and anybody else on foot.
+	function M.rows_for(h: string): { any }
+		local rows: { any } = {}
+		local v = visit
+		local snack = api.st().snacks > 0 and not fed[h]
+		if v and v.stage == "here" and not v.g and (h == v.h or h == v.mate) then
+			if v.talk and not v.talk.ended then table.insert(rows, { "Reden", function() if visit == v then v.talked, v.t = true, math.min(v.t, 20) api.talk.open(v.talk) end end }) end
+			local name = if v.w then "Ranger " .. v.w.name elseif v.kind == "cop" then tr("Die Polizei") else tr("Die Person")
+			if snack and v.kind ~= "cop" then table.insert(rows, { "Snack anbieten", function() hand_over(h, name, function() v.t = math.min(v.t, 20) if v.w then api.rangers.pleased(v.w) end end) end }) end
+			if v.kind == "passer" then table.insert(rows, { "Verabschieden", function() if visit == v then api.city.say(v, "bye") leave(v) end end }) end
+			return rows
+		end
+		local g = Guests.about(h)
+		if g then
+			if g.words then table.insert(rows, { g.words, g.talk }) end
+			if snack then table.insert(rows, { "Snack anbieten", function() hand_over(h, g.name, function() g.wait() api.deeds.run("praise", { id = g.id, name = g.name, node = "" }) end) end }) end
+			if not g.stays then table.insert(rows, { "Verabschieden", g.bye }) end
+			return rows
+		end
+		if ours(h) or api.on_mission() or api.wanted() or try("PED::IS_PED_IN_ANY_VEHICLE", "h,b,b,b->b", h, false, false, false) == true then return rows end
+		-- beside a stranger the game greets and insults with its own buttons, so there is room for one line: come along, or else where it is nice
+		local c = api.camp()
+		local x, y = api.pos(h)
+		if not c or dist(x, y, 0, c.x, c.y, 0) > 90 then return rows end
+		if (v or job or asked[h .. "camp"]) and not asked[h] and vise.time.clock() - asked_at > 45 then
+			table.insert(rows, { "Nach einem schönen Platz fragen", function()
+				asked[h], asked_at = true, vise.time.clock()
+				if math.random() < 0.3 then tell("Die Person kennt sich hier leider auch nicht aus.", 4) return end
+				local new, i = api.tip({})
+				if new and i then tell(string.format(tr("Die Person schwärmt von %s und zeigt es dir auf der Karte."), tr(api.places[i][1])), 6) else tell("Alle Plätze, die der Person einfallen, kennst du schon.", 5) end
+			end })
+		end
+		if not v and not job and not asked[h .. "camp"] then
+			table.insert(rows, { "Ins Camp einladen", function()
+				asked[h .. "camp"] = true
+				if visit or job or not api.camp() or not api.exists(h) then return end
+				if math.random() < 0.25 then tell("Die Person hat gerade keine Zeit.", 4) return end
+				local px, py, pz = api.pos(h)
+				try("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
+				try("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", "h,b->", h, true)
+				visit = { kind = "passer", h = h, x = px, y = py, z = pz, t = 0, stage = "coming", said = false, guest = true, name = if try("PED::IS_PED_MALE", "h->b", h) == true then "a_m_" else "a_f_" }
+				log("visit: somebody you asked comes along")
+				tell("Die Person kommt mit ins Camp.", 4)
+			end })
+		end
+		return rows
+	end
 	function M.sic(h: string) for _, one in M.pack() do Pets.attack(one.p, one.l, h) end end
 	function M.call_off() for p, l in live do Pets.call_off(p, l) end end
 	-- For the app: all of them, how it stands with you, and their photos.
 	function M.list(): { any }
 		local out = {}
 		for _, p in api.st().pets do
-			local l, c = live[p], if p.coat and COATS[p.kind] then COATS[p.kind][p.coat] else nil
+			local l, coat = live[p], coat_of(p)
+			local c = if coat then COATS[p.kind][coat] else nil
 			table.insert(out, { name = name_of(p), kind = tr(kind_name(p)), word = Pets.word(p, l), tier = Pets.tier(p), away = Pets.away(p), page = function() return M.page(p) end,
 				photo = if c then { string.format("lib/camp_life_tiere_%d.jpg", c[3]), (c[4] * 409 + 2) / 2048, (c[5] * 204 + 2) / 1024, (c[4] * 409 + 407) / 2048, (c[5] * 204 + 202) / 1024 } else nil })
 		end
@@ -432,7 +534,12 @@ return function(api: any): any
 				if now then M.follow(p, now, not now.follow) end
 			end })
 		end
-		table.insert(rows, { "Steckbrief", function() api.window.book({ M.page(p) }) end })
+		table.insert(rows, { "Steckbrief", function()
+			local page: any, coat = M.page(p), coat_of(p)
+			local c = if coat then COATS[p.kind][coat] else nil
+			if c then page.picture = { string.format("lib/camp_life_tiere_%d.jpg", c[3]), (c[4] * 409 + 2) / 2048, (c[5] * 204 + 2) / 1024, (c[4] * 409 + 407) / 2048, (c[5] * 204 + 202) / 1024 } end
+			api.window.book({ page })
+		end })
 		if not Pets.away(p) then table.insert(rows, { "Abgeben", function()
 			show({ { string.format(tr("%s wirklich abgeben"), name_of(p)), function()
 				local i = table.find(api.st().pets, p)
@@ -450,7 +557,7 @@ return function(api: any): any
 			end }, { "Doch nicht", function() end } })
 		end }) end
 		table.insert(rows, { "Zurück", function() end })
-		show(rows, name_of(p), Pets.word(p, l))
+		show(rows, name_of(p), Pets.word(p, l), "pass")
 	end
 
 	-- Where the animals belong: at their bed or bowl in the camp, else a little beside the fire.
@@ -515,7 +622,7 @@ return function(api: any): any
 					Pets.born(p, l)
 					fade(h, false)
 					log(name_of(p) .. " is here")
-				end, nil, p.kind, p.coat)
+				end, nil, p.kind, coat_of(p))
 			elseif home and dist(px, py, pz, home.x, home.y, home.z) > 90 then l.tries = 0 -- a new visit
 			end
 		end
@@ -543,7 +650,24 @@ return function(api: any): any
 		else try("TASK::TASK_FLEE_PED", "h,h,i32,u64->", h, api.me(), 0, "0x0000000000000000") end
 	end
 	local function dead(h: string): boolean return try("PED::IS_PED_DEAD_OR_DYING", "h,b->b", h, true) == true end
-	Guests = require("camp_life_guests")(api, { walk = walk, roam = roam, delete = delete, fade = fade, let_go = let_go, dead = dead, closest = closest, real = real,
+	api.lucia = api.lucia or function(): boolean return try("PLAYER::_GET_PLAYER_CHARACTER_HASH", "i32->u32", 0) == 0xD058819F end
+	api.talk, api.deeds = require("camp_life_talk")(api), require("camp_life_deeds")(api)
+	api.give_pet = function(kind: number): boolean
+		if #api.st().pets >= PETS_MAX or not KINDS[kind] then return false end
+		local one: any
+		for _ = 1, 8 do
+			one = Shelter.about(kind, -math.random(Shelter.stories))
+			if not has_name(one.called) then break end
+		end
+		return adopt({ kind = kind, name = one.name, seed = one.seed }, nil)
+	end
+	local sent: any = nil -- whom somebody has sent to you: { kind, tries }
+	api.send = function(kind: string)
+		local c = api.camp()
+		if kind == "ranger" and c and api.city.here(c.x, c.y) then kind = "cop" end
+		sent, ranger_done = { kind = kind, tries = 0 }, false
+	end
+	Guests = require("camp_life_guests")(api, { angry = function(h: string) table.insert(gone, { h = h, t = 0, angry = true }) end, walk = walk, roam = roam, delete = delete, fade = fade, let_go = let_go, dead = dead, closest = closest, real = real,
 		making = function(): boolean return job ~= nil end,
 		official = function(): boolean return visit ~= nil and visit.stage == "here" and (visit.kind == "ranger" or visit.kind == "cop" or visit.kind == "passer") end,
 		make = function(name: string, x: number, y: number, z: number, h: number, done: (string?, boolean?) -> ()) make(name, x, y, z, h, done, "camper") end,
@@ -552,6 +676,7 @@ return function(api: any): any
 			for _, l in live do if l.h and api.exists(l.h) then table.insert(list, l.h) end end
 			return list
 		end }, api.guest_lines) -- other lines only in the tests
+	api.guest_name, api.guest_node = Guests.name, Guests.node
 	-- true: something has happened to the rangers here, the visit is over
 	local function ranger_fate(v: any): boolean
 		for i, h in { v.h, v.mate or "" } do
@@ -565,7 +690,7 @@ return function(api: any): any
 				api.rangers.died(if i == 1 then v.w else nil, api.rangers.by_you(h))
 				let_go(h)
 			else
-				if i == 1 then api.rangers.attacked(v.w) api.voice.say(h, v.w.voice, { "hurt" }) end
+				if i == 1 then api.rangers.attacked(v.w) api.rangers.say(v.w, h, "hurt") end
 				strike_back(h, if i == 1 then v.w else nil)
 				table.insert(gone, { h = h, t = 0, w = if i == 1 then v.w else nil, ranger = true, angry = true })
 			end
@@ -592,6 +717,38 @@ return function(api: any): any
 		if not real(KINDS[w][1]) then w = one_of(WILD) end
 		return KINDS[w][1], w, nil
 	end
+	-- Whoever is here because of you looks at you, wherever you go: the game's turn is done once and then forgotten.
+	local function face(v: any, dt: number)
+		v.turn, v.look = (v.turn or 0) - dt, (v.look or 0) - dt
+		local look = v.look <= 0 -- the head does the rest: the body leaves up to 30 degrees
+		if look then v.look = 4 end
+		local turned = false
+		local px, py = api.pos(api.me())
+		for _, h in { v.h or "", v.mate or "" } do
+			if #h ~= 16 or not api.exists(h) then continue end
+			local x, y = api.pos(h)
+			local d = dist(px, py, 0, x, y, 0)
+			if look and d < 15 then try("TASK::TASK_LOOK_AT_ENTITY", "h,h,i32,b,i32,u64->", h, api.me(), 6000, false, 0, 0) end
+			if d < 0.3 or v.turn > 0 then continue end
+			local off = (math.atan2(-(px - x), py - y) - api.heading(h) + math.pi) % (2 * math.pi) - math.pi
+			if math.abs(off) > 0.35 then
+				try("TASK::TASK_TURN_PED_TO_FACE_ENTITY", "h,h,i32,f32,f32,f32->", h, api.me(), -1, 0, 0, 0)
+				turned = true
+			end
+		end
+		if turned then v.turn = 1.2 end
+	end
+	-- true: a ranger or the police stand before you and wait for an answer; what the camp has to offer keeps quiet meanwhile.
+	function M.calls(): boolean
+		local v = visit
+		if not v or v.stage ~= "here" or v.kind ~= "ranger" and v.kind ~= "cop" or not v.h or not api.exists(v.h) then return false end
+		if v.talk and v.talk.ended then return false end
+		local open = if v.w then v.w.due and not v.w.settled else not v.settled
+		if v.talked and not open then return false end
+		local px, py, pz = api.pos(api.me())
+		local x, y, z = api.pos(v.h)
+		return dist(px, py, pz, x, y, z) < (if v.mate then 5.5 else TALK_M) + 0.4
+	end
 	-- They come from where you can't see them, and only then.
 	function M.start(kind: string): boolean
 		local c = api.camp()
@@ -608,7 +765,8 @@ return function(api: any): any
 			name, v.pet, v.words = M.wild_one(c.x, c.y, town)
 		elseif kind == "camper" then
 			v.who = Guests.pick()
-			name = if v.who then Guests.model(v.who.ids[1]) else CAMPERS[math.random(#CAMPERS)]
+			if not v.who then return false end -- nobody who would come to you
+			name = Guests.model(v.who.ids[1])
 		elseif kind == "cop" or kind == "passer" then name = api.city.model(kind)
 		else
 			v.w = api.rangers.visitor(c.x, c.y, api.wild())
@@ -616,6 +774,7 @@ return function(api: any): any
 			name = v.w.model
 		end
 		v.name = name
+		if v.pet and COATS[v.pet] then v.coat = math.random(math.min(3, #COATS[v.pet])) end
 		visit = v
 		make(name, x, y, z + 0.5, 0, function(h, seen)
 			if visit ~= v or not api.camp() then delete(h) if visit == v then visit = nil end return end
@@ -635,13 +794,15 @@ return function(api: any): any
 					if visit == v then v.mate = m else delete(m) end
 				end, "ranger")
 			end
-		end, kind, v.pet)
+		end, kind, v.pet, v.coat)
 		return true
 	end
 	local function choose_kind(): string
 		local hour = api.hour()
 		local night = hour >= 21 or hour < 6
 		local w = if night then { animal = 55, stray = 25, ranger = 10, camper = 10 } else { animal = 12, stray = 25, ranger = 0, camper = 45 }
+		local mood = api.deeds.mood() -- it gets around how you treat people
+		w.camper *= if mood > 0 then 1.6 elseif mood < 0 then 0.4 else 1
 		if vise.storage.get("no_visits") then w.camper = 0 end -- the sign says so; animals and the ranger can't read it
 		local c = api.camp()
 		w.ranger = if ranger_done or not c then 0 else api.rangers.weight(c.x, c.y, api.wild(), night)
@@ -658,6 +819,15 @@ return function(api: any): any
 		end
 		return "animal"
 	end
+	-- For the conversation with somebody official or a passer-by: do they still stand there, and what is done once it is over.
+	local function here(v: any): () -> boolean return function(): boolean return visit == v and v.stage == "here" and api.exists(v.h) end end
+	local function over(v: any): () -> ()
+		return function()
+			if visit ~= v then return end
+			if v.kind ~= "passer" then ranger_done = true end
+			leave(v)
+		end
+	end
 	local function tick_visit(dt: number)
 		for i = #gone, 1, -1 do
 			local g = gone[i]
@@ -669,7 +839,7 @@ return function(api: any): any
 				table.remove(gone, i)
 			elseif g.ranger and not g.angry and api.rangers.hurt_by_you(g.h) then
 				g.angry, g.t = true, 0
-				if g.w then api.rangers.attacked(g.w) api.voice.say(g.h, g.w.voice, { "hurt" }) end
+				if g.w then api.rangers.attacked(g.w) api.rangers.say(g.w, g.h, "hurt") end
 				strike_back(g.h, g.w)
 			elseif g.angry then
 				if g.t > 90 then
@@ -699,7 +869,17 @@ return function(api: any): any
 		if not visit then
 			if quiet or api.busy() or dist(px, py, pz, c.x, c.y, c.z) > 25 then return end
 			wait -= dt
-			if wait <= 0 then wait = if M.start(choose_kind()) then 30 else 2 end
+			if sent then wait = math.min(wait, 20) end
+			if wait <= 0 then
+				local kind = if sent then sent.kind else choose_kind()
+				local comes = M.start(kind)
+				wait = if comes then 30 else 2
+				if sent then
+					sent.tries += 1
+					if comes and visit then visit.sent = true if visit.w then visit.w.sent = true end end
+					if comes or sent.tries > 15 then sent = nil end
+				end
+			end
 			return
 		end
 		local v = visit
@@ -726,12 +906,13 @@ return function(api: any): any
 			return
 		end
 		if not (person and v.stage == "here" and api.busy()) then v.t += dt end -- while you choose, nobody loses patience
+		if person and v.stage == "here" then face(v, dt) end
 		local x, y, z = api.pos(v.h)
 		if v.stage == "coming" then
 			local tx, ty, tz = px, py, pz
 			if not person then tx, ty, tz = api.at_offset(c.camper, 7.0, 1.0, 0) end
 			local d = dist(x, y, 0, tx, ty, 0)
-			if d < (if v.w and api.rangers.heat() >= 85 then 5 elseif person then 2.8 else 4) then
+			if d < (if v.w and api.rangers.heat() >= 85 then 5 elseif person then STOP_M else 4) then
 				v.stage, v.t = "here", 0
 				api.diary.visit(v.kind, if v.w then v.w.no else v.pet)
 				if person then
@@ -739,23 +920,11 @@ return function(api: any): any
 					api.quiet(v.kind .. " is at the camp")
 					if v.w then
 						if v.mate then try("TASK::TASK_TURN_PED_TO_FACE_ENTITY", "h,h,i32,f32,f32,f32->", v.mate, api.me(), -1, 0, 0, 0) end
-						local first, second = api.rangers.hello(v.w)
-						api.voice.say(v.h, v.w.voice, first, second)
-						if v.w.calls then
-							ranger_done = true
-							leave(v)
-							try("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", api.me(), 2)
-						end
+						v.talk = api.rangers.meet(v.w, v.h, here(v), over(v))
 						return
 					end
-					if v.kind == "cop" or v.kind == "passer" then
-						v.voice = api.city.voice(v.kind, v.name)
-						api.voice.say(v.h, v.voice, api.city.hello(v))
-						return
-					end
+					if v.kind == "cop" or v.kind == "passer" then v.talk = api.city.meet(v, here(v), over(v)) return end
 					if v.g then Guests.arrive(v.g) return end
-					v.voice = api.voice.pick(v.kind, v.name)
-					api.voice.say(v.h, v.voice, if api.hour() >= 17 or api.hour() < 4 then { "hello1", "hello2", "hello3" } else { "hello3" })
 				else
 					roam(v.h, tx, ty, tz, 4.0)
 					api.quiet((if v.kind == "stray" then "Ein Streuner ist am Camp: " else "Tierbesuch am Camp: ") .. (v.words or KINDS[v.pet][2]) .. ".")
@@ -764,47 +933,20 @@ return function(api: any): any
 			elseif not v.go or v.t - v.go > 2.5 then v.go = v.t walk(v.h, tx, ty, tz, 1.0) if v.mate then walk(v.mate, tx + 3, ty + 2, tz, 1.0) end if v.g then Guests.coming(v.g, tx, ty, tz) end end
 		elseif v.t > 40 and not v.reminded and (v.kind == "cop" and not v.settled or v.w and v.w.due and not v.w.settled) then
 			v.reminded = true
-			api.voice.say(v.h, if v.w then v.w.voice else v.voice, { "remind" })
+			if v.w then api.rangers.say(v.w, v.h, "remind") else api.city.say(v, "remind") end
 		elseif v.t > (if v.kind == "ranger" or v.kind == "cop" then 75 elseif person then 120 else 100) then
-			local stars = 0
-			if v.w then
-				ranger_done = true
-				api.voice.say(v.h, v.w.voice, api.rangers.leaves(v.w))
-				if v.w.police then stars = 1 end
-			elseif v.kind == "cop" or v.kind == "passer" then
-				local keys, n = api.city.leaves(v)
-				stars = n
-				if v.kind == "cop" then ranger_done = true end
-				api.voice.say(v.h, v.voice, keys)
+			if v.w or v.kind == "cop" or v.kind == "passer" then
+				if v.kind ~= "passer" then ranger_done = true end
+				local art, stars = (if v.w then api.rangers else api.city).leaves(v.w or v)
+				local function star()
+					if stars == 0 then return end
+					if try("PLAYER::GET_MAX_WANTED_LEVEL", "->i32") == 0 then log("no star will come: something keeps the highest wanted level at 0, for example \"never wanted\" in a trainer") end
+					try("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", api.me(), stars)
+				end
+				if v.w then api.rangers.say(v.w, v.h, art, star) else api.city.say(v, art, star) end
 			end
-			if stars > 0 then try("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", api.me(), stars) end
-			if v.kind == "camper" then api.voice.say(v.h, v.voice, { "bye1", "bye2" }) end
 			leave(v)
 		end
-	end
-	local function camper_talk(v: any)
-		local function say(keys: { string }) v.t = math.min(v.t, 60) api.voice.say(v.h, v.voice, keys) end
-		local function gone_now(): boolean return visit ~= v or not api.exists(v.h) end
-		show({
-			{ "Woher kommst du?", function() if not gone_now() then say({ "from1", "from2", "from3" }) end end },
-			{ "Kennst du einen schönen Platz?", function() if not gone_now() then say(if api.tip() then { "spot" } else { "spotall" }) end end },
-			{ "Was hast du so erlebt?", function()
-				if gone_now() then return end
-				v.story = (v.story or math.random(4)) % 4 + 1 -- never the same twice in a row
-				say({ "story" .. v.story })
-			end },
-			{ string.format(tr("Snack anbieten (%d da)"), api.st().snacks), function()
-				if gone_now() then return end
-				if v.ate then say({ "full" }) return end
-				if api.st().snacks < 1 then tell("Du hast keine Snacks mehr.") return end
-				api.st().snacks -= 1
-				api.keep()
-				v.ate = true
-				api.heal(0.35)
-				say({ "eat" })
-			end },
-			{ "Verabschieden", function() if not gone_now() then api.voice.say(v.h, v.voice, { "bye1", "bye2" }) leave(v) end end },
-		})
 	end
 	-- ---- for the main script ----------------------------------------------------------------------------------------------
 
@@ -829,24 +971,20 @@ return function(api: any): any
 			end
 		end
 		Guests.wants(at)
+		api.deeds.wants(at)
 		local v = visit
 		if v and v.h and v.stage == "here" and not v.g and api.exists(v.h) then
 			local x, y, z = api.pos(v.h)
-			if v.kind == "camper" then at("visit", x, y, z, 2.6, "Reden", function() if visit == v then camper_talk(v) end end, v.h)
-			elseif v.kind == "cop" or v.kind == "passer" then at("visit", x, y, z, 2.6, if v.kind == "cop" then "Mit der Polizei reden" else "Reden", function()
-				if visit ~= v then return end
-				local function here(): boolean return visit == v and api.exists(v.h) end
-				(if v.kind == "cop" then api.city.cop_talk else api.city.passer_talk)(v, function()
-					if visit ~= v then return end
-					if v.kind == "cop" then ranger_done = true end
-					leave(v)
-				end, here)
-			end, v.h)
-			elseif v.kind == "ranger" then at("visit", x, y, z, if v.mate then 5.5 else 2.6, string.format(tr("Mit Ranger %s reden"), v.w.name), function()
-				if visit ~= v then return end
-				api.rangers.talk(v, function() if visit == v then ranger_done = true leave(v) end end, function(): boolean return visit == v and api.exists(v.h) end)
-			end, v.h)
-			elseif v.pet then at("visit", x, y, z, 2.6, "Füttern und aufnehmen", function() if visit == v then feed_first(v.pet, v.h) end end, v.h, nil, head_of(v.h)) end
+			if v.talk then
+				if not v.talk.ended then
+					local words = if v.talked then "Weiterreden" elseif v.kind == "cop" then "Mit der Polizei reden" elseif v.w then string.format(tr("Mit Ranger %s reden"), v.w.name) else "Reden"
+					at("visit", x, y, z, if v.mate then 5.5 else TALK_M, words, function()
+						if visit ~= v then return end
+						v.talked, v.t = true, math.min(v.t, 20)
+						api.talk.open(v.talk)
+					end, v.h)
+				end
+			elseif v.pet then at("visit", x, y, z, 2.6, "Füttern und aufnehmen", function() if visit == v then feed_first(v.pet, v.h, v.coat) end end, v.h, nil, head_of(v.h)) end
 		end
 		-- a stray anywhere in the world
 		if #api.st().pets < PETS_MAX then
@@ -861,11 +999,13 @@ return function(api: any): any
 			end
 		end
 	end
-	function M.tick(dt: number) tick_pets(dt) tick_visit(dt) Guests.tick(dt) api.rangers.tick(dt, ours) end
+	function M.tick(dt: number) tick_pets(dt) tick_visit(dt) Guests.tick(dt) api.talk.tick(dt) api.deeds.tick(dt) api.rangers.tick(dt, ours) end
 	-- Everything away: another save, or the script ends.
 	function M.clear()
 		for _, l in live do delete(l.h) end
+		api.talk.shut()
 		Guests.clear()
+		api.deeds.clear()
 		for _, f in fades do if f.out then delete(f.h) end end
 		for _, c in coats do try("MISC::_RELEASE_OUTFIT_REQUEST", "h->", c.req) end
 		fades, coats = {}, {}
@@ -909,7 +1049,7 @@ return function(api: any): any
 		name = name_of, home = M.home, live = function(): any return live end, walk = walk, delete = delete })
 	api.pets = Pets
 	M.petmenu = require("camp_life_petmenu")(api, { live = function(): any return live end, comes = Pets.comes, stroke = Pets.stroke, praise = Pets.praise, scold = Pets.scold, follow = M.follow,
-			name = name_of, pack = M.pack, victim = M.victim, sic = M.sic, attacks = Pets.attacks, call_off = M.call_off,
+			name = name_of, pack = M.pack, victim = M.victim, person = M.person, rows_for = M.rows_for, sic = M.sic, attacks = Pets.attacks, call_off = M.call_off,
 		pets = function(p: any): boolean return p.kind <= 32 end }) -- dogs and cats
 	M.mine = ours -- for other mods: hands off
 	M.livings = function(): any return live end -- for the tests

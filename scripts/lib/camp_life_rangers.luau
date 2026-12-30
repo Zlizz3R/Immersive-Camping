@@ -6,24 +6,25 @@ local LINES = require("camp_life_lines")
 local PEOPLE = LINES.rangers -- { surname, voice, character }: one for each place, then the ones who come after them
 local tr = require("camp_life_text")
 local BLOB = "Camp Life Rangers"
-local FINE, FINE_MAX, PERMIT, GIFT = 150, 500, 500, 100
+local TREES = require("camp_life_rangers_trees")
+local FINE, FINE_MAX, PERMIT, GIFT, DOCTOR = 150, 500, 500, 100, 200
 local EMPTY_DAYS, COOL = 2, 3 -- how long a post stays empty; how much of the suspicion goes each day
 local WARY, WARIER, PAIR, KNOWN = 20, 55, 85, 115 -- suspicion: a warning, cold, two of them come, and they call the police
 local FRIEND = 40
--- s strict, g good-natured, k takes money, j new to the job, a close to retiring: how easily they let you off, take money, get scared
-local TRAITS = {
-	s = { off = 0.15, bribe = 0, scared = 0, fights = true, words = "Nimmt alles sehr genau." },
-	g = { off = 0.75, bribe = 0.2, scared = 0.1, words = "Hat ein gutes Herz." },
-	k = { off = 0.45, bribe = 0.95, scared = 0, fights = true, words = "Hat nichts gegen einen Schein unter der Hand." },
-	j = { off = 0.6, bribe = 0.3, scared = 0.6, words = "Neu im Dienst und etwas unsicher." },
-	a = { off = 0.6, bribe = 0.35, scared = 0, fights = true, words = "Macht den Job schon ewig und will nur seine Ruhe." },
+-- s strict, g good-natured, k takes money, j new to the job, a close to retiring: who takes money, and who fights back
+local TRAITS: { [string]: any } = {
+	s = { fights = true, words = "Nimmt alles sehr genau." },
+	g = { words = "Hat ein gutes Herz." },
+	k = { bribe = true, fights = true, words = "Hat nichts gegen einen Schein unter der Hand." },
+	j = { words = "Neu im Dienst und etwas unsicher." },
+	a = { fights = true, words = "Macht den Job schon ewig und will nur seine Ruhe." },
 }
 local MODELS = { m = { "s_m_x_aa_parkranger_00", "s_m_x_aa_wildernessranger_00" }, f = { "s_f_x_aa_parkranger_00" } }
 local NONE = string.rep("\0", 16)
 
 return function(api: any): any
 	local M: any = {}
-	local try, dist, log, tell, show = api.try, api.dist, api.log, api.tell, api.show
+	local try, dist, log, tell = api.try, api.dist, api.log, api.tell
 	local places = api.places
 	local gen: number? = nil -- of the story save
 	local data: any = { heat = 0, day = 0, fallen = 0, recs = {}, city = { n = 0 } }
@@ -47,7 +48,7 @@ return function(api: any): any
 		local out = {}
 		for i, r in data.recs do
 			if r.met > 0 or r.n > 1 or r.empty > 0 then
-				table.insert(out, string.format("%d,%d,%d,%d,%s,%d,%d,%d,%d,%d,%d", i, r.n, math.round(r.rel), math.min(r.met, 999), r.last, r.fines, if r.permit then 1 else 0, r.task, if r.shot then 1 else 0, r.look, r.empty))
+				table.insert(out, string.format("%d,%d,%d,%d,%s,%d,%d,%d,%d,%d,%d,%d", i, r.n, math.round(r.rel), math.min(r.met, 999), r.last, r.fines, if r.permit then 1 else 0, r.task, if r.shot then 1 else 0, r.look, r.empty, if r.favour then 1 else 0))
 			end
 		end
 		return string.format("1;%d;%d;%d;%s;%d", math.round(data.heat), data.day, data.fallen, table.concat(out, ":"), data.city.n)
@@ -63,7 +64,7 @@ return function(api: any): any
 			local i = tonumber(p[1])
 			if i and places[i] and #p >= 11 then
 				local function n(k: number): number return tonumber(p[k]) or 0 end
-				d.recs[i] = { n = math.max(1, n(2)), rel = n(3), met = n(4), last = p[5], fines = n(6), permit = n(7) == 1, task = n(8), shot = n(9) == 1, look = n(10), empty = n(11) }
+				d.recs[i] = { n = math.max(1, n(2)), rel = n(3), met = n(4), last = p[5], fines = n(6), permit = n(7) == 1, task = n(8), shot = n(9) == 1, look = n(10), empty = n(11), favour = if n(12) == 1 then true else nil }
 			end
 		end end
 		return d
@@ -90,6 +91,14 @@ return function(api: any): any
 	end
 	M.heat = heat
 	local function like(r: any, n: number) r.rel = math.clamp(r.rel + n, -100, 100) end
+	local function alarm(n: number) data.heat = math.min(200, heat() + n) end
+	local function assign(w: any) -- one of the five nearest places to look after
+		local list = {}
+		for i, p in places do if i ~= w.place then table.insert(list, { i = i, d = dist(places[w.place][2], places[w.place][3], 0, p[2], p[3], 0) }) end end
+		table.sort(list, function(a, b) return a.d < b.d end)
+		w.r.task = list[math.random(5)].i
+		like(w.r, 2)
+	end
 
 	-- ---- who it is ------------------------------------------------------------------------------------------------------
 
@@ -125,7 +134,7 @@ return function(api: any): any
 		local no = person_no(i, r.n)
 		if not no or r.empty > 0 and today() < r.empty then return { place = i, met = r.met } end
 		local h = heat()
-		return { place = i, name = PEOPLE[no][1], words = (TRAITS :: any)[PEOPLE[no][3]].words, view = view(r), met = r.met, permit = r.permit, friend = r.rel >= FRIEND and h < WARIER,
+		return { place = i, name = PEOPLE[no][1], words = TRAITS[PEOPLE[no][3]].words, view = view(r), met = r.met, permit = r.permit, friend = r.rel >= FRIEND and h < WARIER,
 			fine = math.min(FINE_MAX, FINE + 50 * math.min(r.fines, 3) + (if h >= WARY then 100 else 0)) }
 	end
 	-- How much a visit is due here, against the other visitors; 0: nobody comes.
@@ -150,61 +159,130 @@ return function(api: any): any
 		w.fine = math.min(FINE_MAX, FINE + 50 * math.min(r.fines, 3) + (if h >= WARY then 100 else 0))
 		return w
 	end
-	-- They are there: what they say first. The second one follows the first.
-	function M.hello(w: any): ({ string }, { string }?)
-		local h, r = heat(), w.r
-		local first = r.met == 0
+	-- ---- what they say ------------------------------------------------------------------------------------------------------------
+
+	local trees: { [string]: any } = {} -- by character: what all of them say, and what is its own
+	local function tree_of(trait: string): any
+		if trees[trait] then return trees[trait] end
+		local own = TREES.rangers[trait] or { lines = {}, tree = { nodes = {} } }
+		local t = { start = "start", nodes = table.clone(TREES.rangers.all.tree.nodes), lines = table.clone(TREES.rangers.all.lines) }
+		for name, n in own.tree.nodes do t.nodes[name] = n end
+		for art, l in own.lines do t.lines[art] = l end
+		trees[trait] = t
+		return t
+	end
+	M.tree = tree_of
+	local function fill(w: any): (string) -> string
+		return function(text: string): string return (string.gsub(text, "{name}", w.name)) end
+	end
+	-- One of the things they say by the way: remind, police, warn, bye, hurt.
+	function M.say(w: any, h: string, art: string, done: ((boolean) -> ())?): number
+		local list = tree_of(w.trait).lines[art] or {}
+		if #list == 0 or not api.exists(h) then if done then done(false) end return 0 end
+		local i = math.random(#list)
+		local f = fill(w)
+		return api.voice.tell({ api.voice.entry(h, string.sub(w.voice, 2, 2), string.format("r%d_%s_%d", w.no, art, i), { f(list[i][1]), f(list[i][2]) }) }, done)
+	end
+	-- For the diary: how the visit ended (camp_life_deeds).
+	local function visited(w: any, how: string) if api.deeds then api.deeds.visit("r" .. w.no, how, w.place) end end
+	local function under(): number return if heat() >= WARY then 160 else 80 end
+	local COST = { fine = function(w: any): number return w.fine end, under = under, permit = function(): number return PERMIT end, doctor = function(): number return DOCTOR end, gift = function(): number return GIFT end }
+	-- They are there: the conversation begins. h: who; mate; here: whether they still stand there; go: they leave.
+	function M.pleased(w: any) like(w.r, 3) keep() end -- a small kindness
+	function M.meet(w: any, h: string, here: () -> boolean, go: () -> ()): any
+		local r = w.r
+		w.before, w.first = r.last, r.met == 0
 		r.met += 1
-		local last = r.last
-		w.before = last
-		r.last = ""
 		w.day = today()
 		keep()
-		log(string.format("ranger %s (%s) at %s: rel %d, met %d, last '%s', suspicion %d", w.name, w.trait, places[w.place][1], r.rel, r.met, last, h))
-		local name = "#" .. w.no
-		if h >= KNOWN then w.calls = true return { "know" } end
-		if r.shot then return { "shot" } end
-		if h >= PAIR then return { "wary3" }, { "pair" } end
-		if first and r.n > 1 then return { name }, { "new" } end
-		if h >= WARIER and data.fallen > 1 then if first then return { name }, { "wary2" } end return { "wary2" } end
-		if h >= WARY and data.fallen > 0 and (first or r.rel < FRIEND and math.random() < 0.6) then
-			if first then return { name }, { "wary1" } end
-			return { "wary1" }
-		end
-		if first then return { name }, if w.due then { "hello" } else { "site" } end
-		if r.rel >= FRIEND then return { "friend1", "friend2" } end
-		if last == "t" then return { "backthreat" } end
-		if not w.due then return if r.permit then { "permit" } else { "site" } end
-		if last == "b" and w.trait == "k" then return { "backbribe" } end
-		if r.fines > 1 then return { "back" }, { "more" } end
-		return if last == "p" then { "backpaid" } elseif last == "w" then { "backwarn" } else { "back" }
+		log(string.format("ranger %s (%s) at %s: rel %d, met %d, last '%s', suspicion %d", w.name, w.trait, places[w.place][1], r.rel, r.met, r.last, heat()))
+		local function trusted(): boolean return not r.shot and heat() < WARIER and r.rel >= (if w.trait == "s" then 20 else 8) end
+		local WHEN: { [string]: (string?) -> boolean } = {
+			known = function() return heat() >= KNOWN end, shot = function() return r.shot end, pair = function() return heat() >= PAIR end,
+			first = function() return w.first end, new = function() return r.n > 1 end, cold = function() return heat() >= WARIER and data.fallen > 1 end,
+			wary = function() return heat() >= WARY and data.fallen > 0 and (w.first or r.rel < FRIEND) end, sent = function() return w.sent == true end,
+			done = function() return r.task < 0 end, task = function() return r.task > 0 end, friend = function() return r.rel >= FRIEND and not w.first end, liked = function() return r.rel >= 15 end,
+			last = function(x) return w.before == x end, due = function() return w.due and not w.settled end, permit = function() return r.permit end,
+			many = function() return r.fines > 1 end, trusted = trusted, favour = function() return r.favour == true or r.rel >= 60 end, fallen = function() return data.fallen > 0 or r.n > 1 end,
+			bribed = function() return TRAITS[w.trait].bribe end, again = function() return w.before == "w" or w.before == "b" end,
+			snack = function() return api.st().snacks > 0 end, dog = function() return #api.st().pets > 0 end, lucia = function() return api.lucia() end, jason = function() return not api.lucia() end,
+			night = function() local x = api.hour() return x >= 20 or x < 6 end, day = function() local x = api.hour() return x < 20 and x >= 6 end,
+		}
+		local ACT: { [string]: (string?) -> () } = {
+			like = function(n) like(r, tonumber(n) or 1) end, fine_up = function() w.fine = math.min(FINE_MAX, w.fine + 100) like(r, -4) end,
+			healed = function() r.shot = false like(r, 25) end, report = function() r.task, r.favour = 0, true like(r, 20) end,
+			condole = function() like(r, 6) end, donate = function() like(r, 10) data.heat = math.max(0, heat() - 15) end,
+		}
+		local END: { [string]: (string?) -> () } = {
+			fine = function(n) r.fines += 1 r.last = "p" like(r, tonumber(n) or 4) end, bribe = function(n) r.last = "b" like(r, tonumber(n) or 1) end,
+			pass = function(n) if w.due then r.last = "w" end like(r, tonumber(n) or 2) end, permit = function(n) r.permit, r.favour, r.last = true, nil, "" like(r, tonumber(n) or 5) end,
+			pack = function() r.last = "c" like(r, 3) w.packs = true end, talked = function() if r.last ~= "t" then like(r, 1) end r.last = "" end,
+			tip = function() r.last = "" if not api.tip() then tell("Diese Plätze kennst du schon alle.") end end,
+			favour = function() r.last = "" if r.task <= 0 then assign(w) end api.go_place(r.task) end,
+			threat = function(n) r.permit, r.last = false, "t" like(r, -35) alarm(5) if n ~= "scared" then w.stars = 1 end end,
+			call = function() w.stars = 2 end,
+			confess = function() r.last = "t" like(r, -80) data.heat = math.max(heat(), KNOWN + 10) w.stars = 3 end,
+		}
+		local function cost(what: string): number local f = (COST :: any)[what] return if f then f(w) else tonumber(what) or 0 end
+		w.talk = api.talk.new({ h = h, sex = string.sub(w.voice, 2, 2), name = string.format(tr("Ranger %s"), w.name), id = "r" .. w.no, tree = tree_of(w.trait), here = here,
+			fill = function(text: string): string
+				return (string.gsub(fill(w)(text), "{place}", if r.task > 0 then tr(places[r.task][1]) else "?"))
+			end,
+			can = function(what: string, much: string?): boolean local f = WHEN[what] return f ~= nil and f(much) == true end,
+			cost = cost, afford = function(what: string): boolean return if what == "snack" then api.st().snacks > 0 else api.bank(cost(what)) >= cost(what) end,
+			pay = function(what: string): boolean
+				if what ~= "snack" then return api.pay(cost(what)) end
+				if api.st().snacks < 1 then return false end
+				api.st().snacks -= 1
+				api.keep()
+				return true
+			end,
+			step = function(a: string) local f = string.split(a, " ") if ACT[f[1]] then ACT[f[1]](f[2]) keep() end end,
+			mark = function(name: string, n: any)
+				visited(w, name)
+				local f = string.split(n.ends, " ")
+				log("ranger: " .. n.ends)
+				w.settled = true
+				if END[f[1]] then END[f[1]](f[2]) end
+				keep()
+			end,
+			over = function() -- once the last word is said
+				if w.stars then try("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", api.me(), w.stars) end
+				if w.packs then api.pack_up("the ranger") end
+				go()
+			end })
+		if r.last ~= "t" then r.last = "" end
+		if api.deeds then api.deeds.meet("r" .. w.no, here, h, w.place) end
+		api.talk.begin(w.talk)
+		return w.talk
 	end
-	-- They go without having got an answer.
-	function M.leaves(w: any): { string }
+	-- They go without having got an answer: what they say, and how many stars it brings.
+	function M.leaves(w: any): (string, number)
 		local r = w.r
-		if not w.due or w.settled then return if r.rel >= 15 then { "byefriend" } else { "bye" } end
+		if not w.due or w.settled then return "bye", 0 end
 		if w.trait ~= "g" or w.before == "w" or r.fines > 0 or heat() >= WARY then -- only a kind one lets it go, and only once
 			r.fines += 1
 			r.last = "i"
 			like(r, -12)
 			keep()
-			w.police = true
-			return { "police" }
+			visited(w, "POLICE")
+			return "police", 1
 		end
 		r.last = "w"
 		like(r, -2)
 		keep()
-		return { "warn" }
+		visited(w, "WARN")
+		return "warn", 0
 	end
 
 	-- ---- what you do to them ----------------------------------------------------------------------------------------------
 
-	local function alarm(n: number) data.heat = math.min(200, heat() + n) end
 	function M.attacked(w: any)
 		w.r.shot, w.r.permit, w.r.task, w.r.last = true, false, 0, "t"
 		like(w.r, -60)
 		alarm(12)
 		keep()
+		visited(w, "HURT")
 		log("ranger " .. w.name .. " was attacked")
 	end
 	-- w: the one of this place; nil: one of the game's own. by_you: false for an accident.
@@ -215,6 +293,7 @@ return function(api: any): any
 			data.recs[w.place] = fresh(n + 1)
 			data.recs[w.place].empty = today() + EMPTY_DAYS
 			api.diary.ranger("r", w.no)
+			visited(w, "HURT")
 		end
 		keep()
 		log(string.format("a ranger died%s, %s. Suspicion %d, %d so far", if w then ": " .. w.name else "", if by_you then "by you" else "not by you", heat(), data.fallen))
@@ -274,139 +353,9 @@ return function(api: any): any
 		try("MISC::_RELEASE_OUTFIT_REQUEST", "h->", d.req)
 	end
 
-	-- ---- talking ------------------------------------------------------------------------------------------------------------
-
-	-- v: the visit (h, w, ...). go: they leave. here: whether they are still there.
-	function M.talk(v: any, go: () -> (), here: () -> boolean)
-		local w = v.w
-		local r, t = w.r, (TRAITS :: any)[w.trait]
-		local h = heat()
-		local function say(keys: { string }) v.t = math.min(v.t, 35) api.voice.say(v.h, w.voice, keys) end
-		local function row(words: string, fn: () -> ()) return { words, function() if here() then fn() keep() end end } end
-		local function settle(keys: { string }, last: string, rel: number)
-			w.settled, r.last = true, last
-			like(r, rel)
-			say(keys)
-			go()
-		end
-		local function once(key: string): boolean if w[key] then return false end w[key] = true return true end
-
-		local function fallen()
-			say(if r.n > 1 then { "fallen3" } elseif data.fallen > 1 then { "fallen2" } else { "fallen1" })
-			show({
-				row("Mein Beileid", function()
-					if h < WARIER and not r.shot then if once("condoled") then like(r, 6) end say({ "condole" }) else like(r, -3) say({ "condoleno" }) end
-				end),
-				row(string.format(tr("$%d für die Familie geben"), GIFT), function()
-					if h >= PAIR or r.shot then like(r, -3) say({ "donateno" }) return end
-					if w.gave then say({ "condole" }) return end
-					if api.pay(GIFT) then w.gave = true like(r, 10) data.heat = math.max(0, heat() - 15) say({ "donate" }) end
-				end),
-				row("Ich war das", function()
-					r.last = "t"
-					like(r, -80)
-					data.heat = math.max(heat(), KNOWN + 10)
-					say({ "confess" })
-					try("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", api.me(), 3)
-					go()
-				end),
-				{ "Zurück", function() if here() then M.talk(v, go, here) end end },
-			})
-		end
-		local function permit()
-			if r.permit then say({ "permit" }) return end
-			if r.shot or h >= WARIER or r.rel < (if w.trait == "s" then 20 else 8) then say({ "permitno" }) return end
-			if r.favour or r.rel >= 60 then r.permit, r.favour, w.settled, w.due = true, nil, true, false say({ "permitfree" }) return end
-			say({ "permitoffer" })
-			show({
-				row(string.format(tr("Genehmigung kaufen $%d"), PERMIT), function()
-					if api.pay(PERMIT) then r.permit, w.settled, w.due = true, true, false like(r, 5) say({ "permitok" }) end
-				end),
-				{ "Doch nicht", function() end },
-			})
-		end
-		local function task()
-			if r.task > 0 then say({ "taskopen" }) api.go_place(r.task) return end
-			if r.rel < 0 or r.shot or h >= WARIER then say({ "taskno" }) return end
-			local list = {} -- one of the five nearest places
-			for i, p in places do if i ~= w.place then table.insert(list, { i = i, d = dist(places[w.place][2], places[w.place][3], 0, p[2], p[3], 0) }) end end
-			table.sort(list, function(a, b) return a.d < b.d end)
-			r.task = list[math.random(5)].i
-			like(r, 2)
-			say({ "task" })
-			api.go_place(r.task)
-		end
-		local function more()
-			local rows = { row("Wie läuft's?", function()
-				if r.rel >= FRIEND and once("told") then say({ "friendtalk" }) return end
-				w.story = (w.story or math.random(2)) % 2 + 1
-				if once("asked") then like(r, 3) end
-				say({ w.trait .. w.story })
-			end) }
-			if data.fallen > 0 or r.n > 1 then table.insert(rows, row("Was ist mit den Rangern passiert?", fallen)) end
-			if r.task < 0 then table.insert(rows, row("Ich war dort, alles ruhig", function() r.task, r.favour = 0, true like(r, 20) say({ "taskdone" }) end))
-			else table.insert(rows, row(if r.task > 0 then "Wo sollte ich noch mal hin?" else "Kann ich dir helfen?", task)) end
-			table.insert(rows, row("Genehmigung für diese Gegend", permit))
-			table.insert(rows, row(string.format(tr("Snack anbieten (%d da)"), api.st().snacks), function()
-				if r.shot or r.rel < -20 or h >= PAIR then say({ "snackno" }) return end
-				if w.ate then say({ "full" }) return end
-				if api.st().snacks < 1 then tell("Du hast keine Snacks mehr.") return end
-				api.st().snacks -= 1
-				api.keep()
-				w.ate = true
-				like(r, 5)
-				say({ "snack" })
-			end))
-			if r.rel >= FRIEND then table.insert(rows, row("Kennst du einen geheimen Platz?", function() if api.tip() then say({ "tip" }) else say({ "friendtalk" }) end end)) end
-			if r.rel < 0 then table.insert(rows, row("Tut mir leid wegen letztem Mal", function()
-				if once("sorry2") and math.random() < 0.6 and h < PAIR then r.shot = false like(r, 25) say({ "sorryok" }) else say({ "sorryno" }) end
-			end)) end
-			table.insert(rows, row("Wo darf ich denn stehen?", function() say({ "rules" }) end))
-			table.insert(rows, { "Zurück", function() if here() then M.talk(v, go, here) end end })
-			show(rows)
-		end
-
-		if not w.due or w.settled then
-			show({ row("Reden", more), row("Verabschieden", function() like(r, 1) say(if r.rel >= 15 then { "byefriend" } else { "bye" }) go() end) })
-			return
-		end
-		local rows: { any } = { row(string.format(tr("Strafe zahlen $%d"), w.fine), function()
-			if api.pay(w.fine) then r.fines += 1 settle({ "paid" }, "p", 4) end
-		end) }
-		local under = if h >= WARY then 160 else 80
-		if not w.bribed then table.insert(rows, row(string.format(tr("Unter der Hand $%d zustecken"), under), function()
-			w.bribed = true
-			if math.random() < t.bribe + (if t.bribe > 0 then r.rel / 200 - h / 200 else 0) then
-				if api.pay(under) then settle({ "bribe" }, "b", if w.trait == "k" then 6 else 1) else w.bribed = nil end
-			else w.fine = math.min(FINE_MAX, w.fine + 100) like(r, -8) say({ "nobribe" }) end
-		end)) end
-		if not w.excused then table.insert(rows, row("Herausreden", function()
-			w.excused = true
-			if math.random() < t.off + r.rel / 150 - h / 120 + (if api.count() >= 20 then 0.2 else 0) then settle({ "ok1", "ok2" }, "w", 1)
-			else like(r, -2) say({ "no" }) end
-		end)) end
-		if not w.sorry then table.insert(rows, row("Ehrlich entschuldigen", function()
-			w.sorry = true
-			if math.random() < 0.25 + t.off / 2 + r.rel / 150 - h / 120 - r.fines * 0.08 then settle({ "sorry" }, "w", 4) else say({ "no" }) end
-		end)) end
-		table.insert(rows, row("Reden", more))
-		table.insert(rows, row("Camp abbauen", function()
-			settle({ "pack" }, "c", 3)
-			api.pack_up("the ranger")
-		end))
-		table.insert(rows, row("Drohen", function() -- some are scared; the others call the police
-			local scared = math.random() < t.scared and h < PAIR
-			r.permit = false
-			settle(if scared then { "scared" } else { "threat" }, "t", -35)
-			alarm(5)
-			if not scared then try("PLAYER::SET_PLAYER_WANTED_LEVEL", "h,i32->", api.me(), 1) end
-		end))
-		show(rows)
-	end
-
 	-- ---- for the others --------------------------------------------------------------------------------------------------------
 
-	M.fights = function(w: any): boolean return (TRAITS :: any)[w.trait].fights == true end
+	M.fights = function(w: any): boolean return TRAITS[w.trait].fights == true end
 	-- For the diary: what you know about them.
 	function M.pages(): { any }
 		local lines, pages = {}, {}
@@ -421,7 +370,7 @@ return function(api: any): any
 			local no = person_no(i, r.n)
 			if no and r.met > 0 then
 				local what = tr(view(r))
-				if r.met > 1 then what = what .. " " .. tr((TRAITS :: any)[PEOPLE[no][3]].words) end
+				if r.met > 1 then what = what .. " " .. tr(TRAITS[PEOPLE[no][3]].words) end
 				if r.permit then what = what .. tr(" Du hast hier eine Genehmigung.") end
 				if r.task > 0 then what = what .. string.format(tr(" Bittet dich, bei %s nach dem Rechten zu sehen."), tr(places[r.task][1])) elseif r.task < 0 then what = what .. tr(" Wartet auf deinen Bericht.") end
 				table.insert(lines, string.format("%s, %s. %s", M.name(no), tr(p[1]), what))

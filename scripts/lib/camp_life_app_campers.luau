@@ -32,17 +32,19 @@ return function(U: any)
 		if c.selling then return "Wird abgeholt", C.amber end
 		if c.lost then return "Schrott", C.red end
 		if c.camp then return "Camp steht", C.green end
+		if c.reg then return "Registriert", C.green end
 		return if c.own then "Gehört dir" else "Gefunden", if c.own then C.green else C.blue
 	end
 	function A.camper_state(c: any): string return (state(c)) end
 	-- A card with the picture at the left; what is written beside it: { words, height of the letters, colour, face }
 	local function card(model: string, x: number, y: number, w: number, on: boolean, lines: { any })
 		U.card(x, y, w, HIGH, on)
-		U.photo(model, x + 14, y + 14, 248, 124)
-		local ty = y + 24
+		U.photo(model, x, y, 256, HIGH)
+		U.corners(x, y, 256, HIGH, if on then C.amber else C.night, "left")
+		local ty = y + 26
 		for _, l in lines do
-			words(l[1], x + 282, ty, l[2], l[3], l[4], nil, w - 300)
-			ty += 44
+			words(l[1], x + 278, ty, l[2], l[3], l[4], nil, w - 298)
+			ty += 42
 		end
 	end
 
@@ -61,10 +63,11 @@ return function(U: any)
 		draw = function(pg: any, x: number, y: number, w: number)
 			local models = G.models()
 			U.card(x, y, w, 104, pg.at == 1)
-			U.img("key", x + 24, y + 29, 46, 46, C.amber)
-			words("Händler", x + 92, y + 25, 24, C.white, "bold")
-			words(string.format(tr("%d Modelle ab %s"), #models, G.money(models[1].total)), x + 92, y + 65, 19, C.grey, "plain", nil, w - 160)
-			Draw.shape("chevron_right", x + w - 50, y + 38, 28, 28, C.grey)
+			Draw.shape("circle", x + 18, y + 19, 66, 66, C.low)
+			U.img("key", x + 32, y + 33, 38, 38, C.amber)
+			words("Händler", x + 104, y + 25, 24, C.white, "bold")
+			words(string.format(tr("%d Modelle ab %s"), #models, G.money(models[1].total)), x + 104, y + 65, 19, C.grey, "plain", nil, w - 164)
+			U.img("right", x + w - 46, y + 38, 28, 28, if pg.at == 1 then C.amber else C.dim)
 			y += 116
 			if #mine == 0 then
 				U.para("Kauf dir einen, oder steig in einen, den du findest: Er bleibt dann hier in der Liste.", x + 4, y + 24, w - 8, C.grey)
@@ -85,18 +88,18 @@ return function(U: any)
 
 	local function actions(pg: any, c: any): { any } -- { words, value, what it does, it can't be done now }
 		local list: { any } = {}
-		local function add(text: string, value: string?, fn: () -> (), off: boolean?) table.insert(list, { text, value, fn, off }) end
+		local function add(sign: string, text: string, value: string?, fn: () -> (), off: boolean?) table.insert(list, { text, value, fn, off, sign }) end
 		if c.lost then
-			add("Ersatz liefern lassen", G.money(G.replace_price), function() A.done(G.swap(c.slot)) end, c.job ~= nil)
+			add("truck", "Ersatz liefern lassen", G.money(G.replace_price), function() A.done(G.swap(c.slot)) end, c.job ~= nil)
 		else
 			local price, free = G.quote(c.slot)
-			add("Liefern lassen", if c.d < 45 then "steht hier" elseif c.job then "unterwegs" elseif free then string.format(tr("noch %d frei"), G.free_left()) else G.money(price), function() A.done(G.bring(c.slot)) end, c.d < 45 or c.job ~= nil)
-			add("Ziel setzen", nil, function()
+			add("truck", "Liefern lassen", if c.reg then "Scooter Bros" elseif c.d < 45 then "steht hier" elseif c.job then "unterwegs" elseif free then string.format(tr("noch %d frei"), G.free_left()) else G.money(price), function() A.done(G.bring(c.slot)) end, c.reg or c.d < 45 or c.job ~= nil)
+			add("flag", "Ziel setzen", nil, function()
 				api.try("HUD::_SET_NEW_WAYPOINT_AT_COORD", "f32,f32,f32,i32->", c.x, c.y, c.z, 0)
 				A.say("Route ist gesetzt.")
 			end)
-			if c.mend > 0 then add("Werkstatt rufen", G.money(c.mend), function() A.done(G.mend(c.slot)) end, c.job ~= nil) end
-			if not c.own then add(if pg.sure == "fee" then "Wirklich? Noch einmal drücken" else "Zulassen und behalten", if pg.sure == "fee" then nil else G.money(G.model(c.model).fee), function()
+			if c.mend > 0 and not c.reg then add("wrench", "Werkstatt rufen", G.money(c.mend), function() A.done(G.mend(c.slot)) end, c.job ~= nil) end
+			if not c.own and not c.reg then add("check", if pg.sure == "fee" then "Wirklich? Noch einmal drücken" else "Zulassen und behalten", if pg.sure == "fee" then nil else G.money(G.model(c.model).fee), function()
 				if pg.sure ~= "fee" then pg.sure = "fee" return end
 				pg.sure = nil
 				local ok, why = G.register(c.slot)
@@ -104,9 +107,9 @@ return function(U: any)
 				if ok then A.pop() end
 			end) end
 		end
-		add("Umbenennen", nil, function() U.name(c) end)
-		local words_ = if c.selling then "Doch behalten" elseif c.own and not c.lost then "Verkaufen" else "Aus der Liste nehmen"
-		add(if pg.sure == "sell" and not c.selling then "Wirklich? Noch einmal drücken" else words_, if c.own and not c.lost and pg.sure ~= "sell" and not c.selling then G.money(G.sell_price(c.slot)) else nil, function()
+		add("pen", "Umbenennen", nil, function() U.name(c) end)
+		local words_ = if c.selling then "Doch behalten" elseif c.own and not c.lost and not c.reg then "Verkaufen" else "Aus der Liste nehmen"
+		add(if c.own and not c.lost and not c.reg and not c.selling then "coin" else "cross", if pg.sure == "sell" and not c.selling then "Wirklich? Noch einmal drücken" else words_, if c.own and not c.lost and not c.reg and pg.sure ~= "sell" and not c.selling then G.money(G.sell_price(c.slot)) else nil, function()
 			if pg.sure ~= "sell" and not c.selling then pg.sure = "sell" return end
 			pg.sure = nil
 			A.done(G.sell(c.slot))
@@ -117,6 +120,7 @@ return function(U: any)
 	-- on the handset there is no room for its window.
 	local LABELS: { [string]: string } = { shift = "Groß", space = "Leertaste", delete = "Löschen", done = "Fertig" }
 	function U.name(c: any)
+		A.hush() -- its words would lie over the letters
 		A.push("name", { slot = c.slot, kb = api.window.kit.keyboard({ value = if c.called then c.name else "", max = 12, on_done = function(text: string) G.rename(c.slot, text) refresh() end }) })
 	end
 	P.name = {
@@ -132,7 +136,7 @@ return function(U: any)
 		end,
 		draw = function(pg: any, x: number, y: number, w: number)
 			local kb, c = pg.kb, one(pg.slot)
-			if c then U.photo(c.model, x, y, w, 285) end
+			if c then U.photo(c.model, x, y, w, 285, C.night) end
 			y += 309
 			U.card(x, y, w, 92, true)
 			local wide = if kb.value == "" then 0 else words(kb.value, x + 26, y + 33, 27, C.white, "bold", nil, w - 160, true)
@@ -164,19 +168,22 @@ return function(U: any)
 			local c = one(pg.slot)
 			if not c then return {} end
 			local list = {}
-			for _, a in actions(pg, c) do table.insert(list, if a[4] then function() A.say("Das geht gerade nicht.", true) end else a[3]) end
+			for _, a in actions(pg, c) do table.insert(list, if a[4] then function() A.say(if c.reg and a[5] == "truck" then "Den bringt dir Scooter Bros." else "Das geht gerade nicht.", true) end else a[3]) end
 			return list
 		end,
 		moved = function(pg: any) pg.sure = nil end,
 		draw = function(pg: any, x: number, y: number, w: number)
 			local c = one(pg.slot)
 			if not c then return end
-			U.photo(c.model, x, y, w, 285)
+			U.photo(c.model, x, y, w, 312)
+			U.img("shade_low", x, y + 192, w, 120, C.black)
+			U.corners(x, y, w, 312, C.night)
 			local s, color = state(c)
-			words(s, x + 4, y + 308, 22, color, "bold")
-			words(U.metres(c.d), x + w - 4, y + 309, 20, C.white, "plain", "right")
-			y += 352
-			for i, a in actions(pg, c) do U.button(a[1], a[2] or "", x, y + (i - 1) * 82, w, i == pg.at, a[4]) end
+			Draw.shape("circle", x + 22, y + 272, 16, 16, color)
+			words(s, x + 48, y + 269, 23, color, "bold")
+			words(U.metres(c.d), x + w - 22, y + 271, 20, C.white, "plain", "right")
+			y += 332
+			for i, a in actions(pg, c) do U.button(a[1], a[2] or "", x, y + (i - 1) * 82, w, i == pg.at, a[4], a[5]) end
 		end,
 	}
 
@@ -194,10 +201,11 @@ return function(U: any)
 				local cy = y + (i - 1) * (HIGH + GAP)
 				card(m.model, x, cy, w, i == pg.at, { { m.short, 23, C.white, "bold" }, { if m.own > 0 then "Hast du" elseif m.kept > 0 then "Gefunden" else m.kind, 19, if m.own > 0 then C.green elseif m.kept > 0 then C.blue else C.grey, "bold" }, { G.money(m.total), 22, C.amber, "bold" } })
 			end
-			y += #G.models() * (HIGH + GAP) + 12
+			y += #G.models() * (HIGH + GAP) + 14
 			local vans, rvs = G.room(true), G.room(false)
-			y = U.para(string.format(tr("In deine Garage passen noch %d Wohnmobile und %d Wohnwagen."), rvs, vans), x + 4, y, w - 8, C.grey)
-			if G.credit() > 0 then U.para(tr("Guthaben beim Händler: ") .. G.money(G.credit()), x + 4, y + 8, w - 8, C.amber) end
+			U.img("rv", x + 6, y + 10, 42, 42, C.dim)
+			y = U.para(string.format(tr("In deine Garage passen noch %d Wohnmobile und %d Wohnwagen."), rvs, vans), x + 68, y, w - 72, C.grey)
+			if G.credit() > 0 then U.para(tr("Guthaben beim Händler: ") .. G.money(G.credit()), x + 68, y + 8, w - 72, C.amber) end
 		end,
 	}
 	P.model = {
@@ -213,7 +221,7 @@ return function(U: any)
 		end,
 		draw = function(pg: any, x: number, y: number, w: number)
 			local m, f = G.model(pg.model), G.facts(pg.model)
-			U.photo(m.model, x, y, w, 285)
+			U.photo(m.model, x, y, w, 285, C.night)
 			y = U.para(m.ad, x + 4, y + 309, w - 8, C.white) + 16
 			local list: { any } = {
 				{ "bed", if f.bed then "Bett zum Hinlegen" else "Schlafplatz" }, { "hook", if m.van then "Braucht ein Zugauto" else "Fährt selbst" },
@@ -222,11 +230,11 @@ return function(U: any)
 			if f.length then table.insert(list, { "ruler", if tr.german() then (string.gsub(string.format("%.1f m lang", f.length), "%.", ",", 1)) elseif tr.metric() then string.format(tr("%.1f m lang"), f.length) else string.format("%d ft long", math.floor(f.length * 3.28084 + 0.5)) }) end
 			if f.seats and not m.van then table.insert(list, { "seat", string.format(tr(if f.seats == 1 then "%d Sitz" else "%d Sitze"), f.seats) }) end
 			for i, l in list do
-				local cx, cy = x + (i - 1) % 2 * 292, y + (i - 1) // 2 * 86
-				U.card(cx, cy, 278, 76, false)
-				U.img(l[1], cx + 16, cy + 20, 36, 36, C.amber)
-				local lines = U.lines(l[2], 206, 18)
-				for k, line in lines do words(line, cx + 64, cy + 29 + (k - 1) * 28 - (#lines - 1) * 14, 18, C.white, "plain") end
+				local cx, cy = x + (i - 1) % 2 * 291, y + (i - 1) // 2 * 87
+				U.card(cx, cy, 279, 76, false)
+				U.img(l[1], cx + 18, cy + 20, 36, 36, C.amber)
+				local lines = U.lines(l[2], 202, 18)
+				for k, line in lines do words(line, cx + 70, cy + 29 + (k - 1) * 28 - (#lines - 1) * 14, 18, C.white, "plain") end
 			end
 			U.button("Kaufen", G.money(m.total), x, U.low(), w, true, G.why_not(pg.model) ~= nil)
 		end,
@@ -249,21 +257,25 @@ return function(U: any)
 				if how.bank > 0 then table.insert(lines, { "Vom Konto", how.bank }) end
 				table.insert(lines, { "In bar", how.cash })
 			else table.insert(lines, { "Danach auf dem Konto", how.left }) end
-			local h = 336 + #lines * 36
-			U.card(x, y, w, h, false)
+			local h, high = 336 + #lines * 36, 176
+			U.card(x, y, w, h + high, false)
+			U.photo(m.model, x, y, w, high + 20) -- the head of the paper, with the name on it
+			U.img("shade_low", x, y + high - 90, w, 110, C.card)
+			U.corners(x, y, w, high, C.night)
+			y += high
 			words(m.name, x + 24, y + 32, 24, C.white, "bold", nil, w - 48)
 			for i, l in { { "Kaufpreis", G.money(m.price) }, { "Zulassung", G.money(m.fee) }, { "Lieferung", "inklusive" } } do
 				words(l[1], x + 24, y + 40 + i * 52, 21, C.grey, "plain")
 				words(l[2], x + w - 24, y + 40 + i * 52, 21, C.white, "plain", "right")
 			end
-			Draw.rect(x + 24, y + 244, w - 48, 2, C.dim)
+			Draw.rect(x + 24, y + 244, w - 48, 2, C.line)
 			words("Zusammen", x + 24, y + 276, 24, C.white, "bold")
 			words(G.money(m.total), x + w - 24, y + 273, 27, C.amber, "bold", "right")
 			for i, l in lines do
 				words(l[1], x + 24, y + 292 + i * 36, 19, C.grey, "plain", nil, 370)
 				words(G.money(l[2]), x + w - 24, y + 292 + i * 36, 19, C.grey, "plain", "right")
 			end
-			U.para("Bezahlt wird erst, wenn er in deiner Nähe steht. Dann gehört er dir und bleibt, wo du ihn abstellst.", x + 4, y + h + 28, w - 8, C.grey)
+			U.para("Bezahlt wird erst, wenn er in deiner Nähe steht. Dann gehört er dir und bleibt, wo du ihn abstellst.", x + 4, y + h + 24, w - 8, C.grey, 19)
 			U.button("Jetzt kaufen", nil, x, U.low() - 84, w, pg.at == 1)
 			U.button("Doch nicht", nil, x, U.low(), w, pg.at == 2)
 		end,

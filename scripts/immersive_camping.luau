@@ -167,7 +167,7 @@ local LAST_RVS, LAST_VANS = { "rv", "rv2", "rv3", "rv4", "rv5", "rv6", "rv7", "r
 local RVS_KEPT = 3 -- all eight with Persistence Grand Theft, which leaves campers to this mod
 local function is_van(name: string): boolean return string.find(name, "van", 1, true) ~= nil end
 local function is_own(name: string): boolean return string.sub(name, 1, 3) == "own" end
-local company_api: any = { late = {}, clips = require("camp_life_clips"), version = "1.0.1" } -- what the other modules get
+local company_api: any = { late = {}, clips = require("camp_life_clips"), version = "1.1.0" } -- what the other modules get
 local gen: number? = nil
 local function empty_slot(): any return { model = "", x = 0, y = 0, z = 0, h = 0, trailer = "", lost = 0, camp = 0, used = 0 } end
 local function fresh(): any
@@ -181,11 +181,12 @@ local st = fresh()
 -- A kept camper as text, and back; nil when it can't be read.
 company_api.slot_text = function(v: any): string
 	return if v.model == "" then "" else string.format("%s,%.2f,%.2f,%.2f,%.3f,%s,%d,%d,%d%s",
-		v.model, v.x, v.y, v.z, v.h, v.trailer, v.lost, v.camp, v.used, if v.left then ",1" else "") -- its camp is on the left
+		v.model, v.x, v.y, v.z, v.h, v.trailer, v.lost, v.camp, v.used, -- its camp is on the left; the game's number of a registered one
+		if v.reg then string.format(",%d,%08X", if v.left then 1 else 0, v.reg) elseif v.left then ",1" else "")
 end
 company_api.slot_read = function(f: { string }): any
 	local v: any = { model = f[1], x = tonumber(f[2]), y = tonumber(f[3]), z = tonumber(f[4]), h = tonumber(f[5]),
-		trailer = f[6], lost = tonumber(f[7]), camp = tonumber(f[8]), used = tonumber(f[9] or "") or 0, left = f[10] == "1" }
+		trailer = f[6], lost = tonumber(f[7]), camp = tonumber(f[8]), used = tonumber(f[9] or "") or 0, left = f[10] == "1", reg = tonumber(f[11] or "", 16) }
 	return if v.x and v.y and v.z and v.h and v.lost and v.camp and info(v.model) then v else nil
 end
 local function encode(s: any, tight: boolean?): string
@@ -317,14 +318,14 @@ local function keep(): boolean
 	local text = encode(st)
 	if #text > 4090 then text = encode(st, true) end
 	if #text > 4090 then tell("Der Speicherplatz der Mod ist voll. Lösch ein Outfit oder Möbel.") return false end -- VISE takes 4096
-	local ok, why = vise.gameui.save_set(BLOB, gen, text)
+	local ok, why = company_api.saves.set(BLOB, gen, text)
 	if not ok then log("not kept: " .. tostring(why)) end
 	return ok == true
 end
 
 -- back: it was already yours when this game was loaded; dress: seconds until its paint and parts are looked at once more;
 -- clean: the game does not take it for stolen around here
-type Live = { h: string?, wreck: number, note: number, tries: number, couple: number, back: boolean?, dress: number?, clean: boolean? }
+type Live = { h: string?, wreck: number, note: number, tries: number, couple: number, back: boolean?, dress: number?, clean: boolean?, shop: boolean?, seek: number?, met: boolean?, double: boolean?, settle: number? }
 local live: { [string]: Live } = {} -- the kept campers in the world
 local function forget() for _, n in SLOTS do live[n] = { h = nil, wreck = 0, note = 0, tries = 0, couple = 0 } end end
 forget()
@@ -364,6 +365,7 @@ local function look_put(name: string, h: string)
 end
 -- You have got out and it stands where it always does: was it in a workshop meanwhile?
 company_api.look_again = function(name: string, h: string)
+	if company_api.tuning.on() then return end -- what is only tried on in the workshop is not yours yet
 	local l, look = vise.storage.get("look_" .. name), look_read(h)
 	if look and not (type(l) == "table" and l.model == st[name].model and l.look == look) then look_keep(name, h) log("new paint or parts on " .. name) end
 end
@@ -379,13 +381,111 @@ local function newest(): number
 	for _, name in SLOTS do n = math.max(n, st[name].used) end
 	return n
 end
+-- One registered at Pay 'n' Spray belongs to the game: after a load, or when Scooter Bros brings it, the game makes it, and this mod must
+-- not make a second one. It is known by its number, and what you have fitted, its name and its camp are hung on it again.
+-- But after a load the game puts you and it at some road, far from where it stood, and clears it away when you go. So at its camp the mod
+-- lets one stand in for it, the same to look at; when the real one comes there it takes that place, and when you drive the real one off,
+-- the camp stays behind and the stand-in goes.
+company_api.link = function(name: string, h: string)
+	local old = live[name]
+	if old.double and old.h and old.h ~= h and exists(old.h) then
+		company_api.camp_goes_to(old.h, h)
+		try("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", old.h, true, true)
+		try("VEHICLE::DELETE_VEHICLE", "buf->", buffer.fromstring(old.h))
+	end
+	live[name] = { h = h, wreck = 0, note = 0, tries = 0, couple = 0, back = true, dress = 1.5, met = true }
+end
+company_api.same = function(name: string, h: string)
+	local s = st[name]
+	local x, y, z = pos(h)
+	if dist(x, y, z, s.x, s.y, s.z) > 3 then
+		if live[name].h then company_api.pack_if(live[name].h) end
+		s.camp = 0
+	end
+	s.x, s.y, s.z, s.h = x, y, z, heading(h)
+	company_api.link(name, h)
+	keep()
+	log(name .. " is the registered one")
+end
+company_api.place = function(name: string, h: string)
+	local s = st[name]
+	try("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", "h,v3,b,b,b,f32->", h, s.x, s.y, s.z + 0.2, false, false, false, 0.0)
+	try("ENTITY::SET_ENTITY_HEADING", "h,f32->", h, s.h)
+	try("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", "h,b,i32,b->b", h, true, 0, true)
+end
+company_api.seek = function(name: string, dt: number)
+	local s, l = st[name], live[name]
+	l.seek = (l.seek or 0) - dt
+	if l.seek > 0 or on_mission() then return end
+	l.seek = 2
+	local px, py, pz = pos(me())
+	local v: string? = nil
+	for _, o in { { 0, 0 }, { 45, 0 }, { -45, 0 }, { 0, 45 }, { 0, -45 } } do
+		local one = vehicle_at(px + o[1], py + o[2], pz, 40, s.model)
+		if one and not slot_of(one) and Look.papers(one) == s.reg then v = one break end
+	end
+	if v then
+		local x, y, z = pos(v)
+		local off = dist(x, y, z, s.x, s.y, s.z)
+		local two = l.double and l.h and exists(l.h) -- the stand-in stands there: close by, the two have pushed each other
+		if s.camp ~= 1 or off <= 3 and not two or v == current_vehicle() then company_api.same(name, v)
+		elseif off < SPAWN_M then
+			company_api.link(name, v) -- first the stand-in goes, else they push each other out of the camp
+			company_api.place(name, v)
+			live[name].settle = 0.6 -- the stand-in may be there a moment longer
+			log(name .. " is back at its camp")
+		elseif l.met then company_api.same(name, v) end
+	elseif l.double and l.h and Look.papers(l.h) == s.reg then l.double, l.met = nil, true -- it was the real one, the game had not said so yet
+	elseif s.camp == 1 and not l.h and not l.met and not job and dist(px, py, pz, s.x, s.y, s.z) < SPAWN_M then
+		l.tries += 1
+		if l.tries >= 3 and l.tries < 8 then -- the game had its time
+			l.double = true
+			local there = vehicle_at(s.x, s.y, s.z, 5.0, s.model) -- after this mod was loaded anew the stand-in is still there
+			if there and not slot_of(there) then l.h, l.back = there, true else company_api.put_back(name) end
+		end
+	end
+end
+-- To the game a stand-in is a stranger's camper: Pay 'n' Spray would buy it, and the real one would still be yours. So the plugin besitz
+-- is told which ones they are, and the gate stays shut for them.
+company_api.hex = function(h: string): string
+	local o = {}
+	for i = 1, #h do o[i] = string.format("%02X", string.byte(h, i)) end
+	return table.concat(o)
+end
+company_api.strangers = function(dt: number)
+	company_api.kept_out = math.max((company_api.kept_out or 0) - dt, 0) -- so long the gate says it only once
+	local o = {}
+	for _, n in SLOTS do
+		local l = live[n]
+		if l.double and l.h then
+			local id = company_api.hex(l.h)
+			table.insert(o, id)
+			if company_api.stood_in ~= id then company_api.stood_in = id vise.storage.set("stand_in", { slot = n, id = id }) end
+		end
+	end
+	local q = table.concat(o, " ")
+	company_api.told_in = (company_api.told_in or 0) - dt
+	if q == company_api.told and (q == "" or company_api.told_in > 0) then return end
+	company_api.told, company_api.told_in = q, 10
+	pcall(vise.events.emit, "camp_life:stay_out", { q = q })
+end
+vise.events.on("camp_life:kept_out", function()
+	if (company_api.kept_out or 0) > 0 then return end
+	company_api.kept_out = 60
+	tell("Die Werkstatt nimmt nur deinen registrierten Camper. Scooter Bros. bringt ihn dir.", 6)
+end)
+-- A place of its own that is free, for one you bought or registered; nil: none.
+company_api.own_place = function(van: boolean): string?
+	for _, n in SLOTS do if is_own(n) and is_van(n) == van and st[n].model == "" then return n end end
+	return nil
+end
 -- From now on this camper stays where it is left: the game may not clear it, and it is put back after a load.
 local function adopt(h: string, bought: boolean?): string?
 	local have = slot_of(h)
 	if have then return have end
 	if not gen or on_mission() then return nil end
-	-- one the game itself has registered is brought back by the game
-	if Look.registered(h) then return nil end
+	local papers = Look.papers(h)
+	if papers then for _, n in SLOTS do if st[n].reg == papers then company_api.same(n, h) return n end end end
 	local model = model_of(h)
 	-- Right after a load we may not have looked yet: one of a kept kind, where a kept one was left, is that one and no new one.
 	-- Else it would take the place of another camper of yours, and be made once more where it already stands.
@@ -393,13 +493,19 @@ local function adopt(h: string, bought: boolean?): string?
 	local known, known_d = nil, 6
 	for _, n in SLOTS do
 		local s = st[n]
-		if s.model ~= "" and plain(s.model) == model and s.lost ~= 1 and not exists(live[n].h) then
+		if s.model ~= "" and plain(s.model) == model and s.lost ~= 1 and not (s.reg and (papers or s.camp ~= 1)) and not exists(live[n].h) then
 			local d = dist(x, y, z, s.x, s.y, s.z)
 			if d < known_d then known, known_d = n, d end
 		end
 	end
+	local one = vise.storage.get("stand_in") -- this mod was loaded anew while you were on the road with a stand-in
+	if not known and not papers and type(one) == "table" and one.id == company_api.hex(h) then
+		local s = st[one.slot]
+		if s and s.reg and plain(s.model) == model and not exists(live[one.slot].h) then known = one.slot end
+	end
 	if known then
 		live[known].h, live[known].back = h, true
+		live[known].double = st[known].reg ~= nil or nil -- at the camp of a registered one, and not registered: its stand-in
 		try("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", "h,b,b->", h, true, true)
 		log(known .. " is the one you are in")
 		return known
@@ -407,23 +513,24 @@ local function adopt(h: string, bought: boolean?): string?
 	if company_api.gt_keeps(h) then return nil end -- another mod's camper takes the place of none of yours
 	local van = model == VOYAGER
 	local name = ""
-	if bought then -- a place of its own; there is one, the garage looked
-		for i = #SLOTS, 1, -1 do local n = SLOTS[i] if is_own(n) and is_van(n) == van and st[n].model == "" then name = n end end
-		if name == "" then return nil end
-	else -- a free place, else that of the one you have not used for longest; the one with a camp goes last
+	if bought or papers then name = company_api.own_place(van) or "" end -- a place of its own; for a bought one there is one, the garage looked
+	if name == "" then
+		if bought then return nil end
+		-- a free place, else that of the one you have not used for longest; the one with a camp goes last
 		local list, best = if van then LAST_VANS else LAST_RVS, math.huge
 		for i, n in list do
 			if not van and i > RVS_KEPT and not company_api.gt() then break end
 			local s = st[n]
-			local worth = if s.model == "" then i - 100 else s.used + (if s.camp == 1 then 1e6 else 0)
+			local worth = if s.model == "" then i - 100 else s.used + (if s.camp == 1 or s.reg then 1e6 else 0)
 			if worth < best then name, best = n, worth end
 		end
 		if st[name].model ~= "" then log("no longer kept: " .. (info(st[name].model) :: any).name .. " (" .. name .. ")") end
 	end
 	local old = live[name].h
-	if old and exists(old) then try("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(old)) end
+	if old and exists(old) and not st[name].reg then try("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(old)) end
+	company_api.fitted(name)
 	st[name] = empty_slot()
-	st[name].model = (info(model) :: any).model
+	st[name].model, st[name].reg = (info(model) :: any).model, papers
 	st[name].used = newest() + 1
 	st.names[name] = nil
 	live[name] = { h = h, wreck = 0, note = 0, tries = 0, couple = 0 }
@@ -643,7 +750,10 @@ local function place(c: any, e: any): any
 	local x, y, z = at_offset(c.camper, e[2] * c.m, e[3], 0)
 	local g = ground_z(x, y, z)
 	if not g or math.abs(g - c.floor) > 0.9 then return nil end
-	return { f = e[1], x = x, y = y, z = g + (e[5] or 0), h = c.h + c.m * turn_of(e), up = e[5] or 0 }
+	local turn = c.m * turn_of(e)
+	-- the game's own prompt at it would hang between it and the camper: half a turn, which nobody sees on a thing with two equal sides
+	if (FURN[e[1]] :: any).words == "left" and math.abs(e[2]) < 2.6 and c.m * math.cos(turn) > 0.3 then turn += math.pi end
+	return { f = e[1], x = x, y = y, z = g + (e[5] or 0), h = c.h + turn, up = e[5] or 0 }
 end
 -- The other way round: where a thing stands and how it is turned, as if the camp were on the right.
 local function frame_of(c: any, item: any): (number, number, number)
@@ -721,7 +831,9 @@ local function tick_camp(dt: number)
 	if not c then return end
 	if not exists(c.camper) then pack_up("the camper is gone", true) return end
 	local x, y, z = pos(c.camper)
-	if dist(x, y, z, c.x, c.y, c.z) > 1.5 then pack_up("driven off") return end
+	local who = slot_of(c.camper)
+	local settling = who and live[who].settle and c.camper ~= current_vehicle() -- the real one takes the stand-in's place just now
+	if dist(x, y, z, c.x, c.y, c.z) > 1.5 and not settling then pack_up("driven off") return end
 	local px, py, pz = pos(me())
 	if dist(px, py, pz, c.x, c.y, c.z) > LEAVE_CAMP_M then pack_up("you left", true) return end
 	if c.quick and not c.ready then -- after a load it is there before you see it: the next ones are asked for ahead of their turn
@@ -752,7 +864,7 @@ end
 company_api.arrived = function(item: any): string?
 	for _, mission in { true, false } do
 		local o = try("OBJECT::GET_CLOSEST_OBJECT_OF_TYPE", "v3,f32,u64,u64,b->h", item.sx, item.sy, item.sz, 0.9, vise.mm3_64(FURN[item.f][1]), 0, mission)
-		if exists(o) and not (camp and mine(o)) then return o end
+		if exists(o) and not (camp and mine(o)) and not company_api.mounts.mine(o) then return o end
 	end
 	return nil
 end
@@ -799,7 +911,7 @@ end
 -- ---- arranging the camp ---------------------------------------------------------------------------------------------
 
 -- rows: { words, what it does, true when it can't be chosen }. title: what stands above them; else what you chose to get here.
-local function show(rows: { any }, title: string?, note: string?) Window.list(rows, title, note) end
+local function show(rows: { any }, title: string?, note: string?, look: string?, about: any?) Window.list(rows, title, note, look, about) end
 -- The camp as it stands, for saving; nil while it is still being built. What is switched off keeps its place.
 local function layout_now(): any
 	local c = camp
@@ -926,7 +1038,8 @@ end
 local function buy_ext(i: number)
 	local e = { name = EXT[i].name, price = price_of(EXT[i]) }
 	if st.ext[i] then return end
-	if not gen then tell("Lade zuerst einen Spielstand.") return end
+	if not gen then tell("Der Spielstand wird noch gelesen. Gleich noch einmal versuchen.") return end
+	company_api.saves.tell()
 	if bank(e.price) < e.price then tell(string.format(tr("Dafür fehlt Geld ($%d)."), e.price)) return end
 	-- written down first, paid second: it is taken back when the payment fails
 	local before = encode(st)
@@ -956,9 +1069,9 @@ local function catalog(first: number?)
 			local page = #list + 1
 			if st.ext[i] then
 				local off = st.off[i] == true
-				table.insert(list, { head, has, if off then "Einschalten" else "Ausschalten", function() switch(i) catalog(page) end,
-					tag = if off then "Ausgeschaltet" else "Gekauft und an", good = not off } :: any)
-			else table.insert(list, { head, has .. "\n\n" .. tr("Gilt für alle deine Camper."), "Bestellen", function() buy_ext(i) catalog(page) end, tag = string.format("$%d", price_of(e)) } :: any) end
+				table.insert(list, { head, has, if off then "Aufstellen" else "Einpacken", function() Window.pages.sound("schalter") switch(i) catalog(page) end,
+					tag = if off then "Ausgeschaltet" else "Gekauft und an", good = not off, owned = true } :: any)
+			else table.insert(list, { head, has .. "\n\n" .. tr("Gilt für alle deine Camper."), "Kaufen", function() buy_ext(i) catalog(page) end, tag = string.format("$%d", price_of(e)) } :: any) end
 		end
 		return list
 	end
@@ -968,7 +1081,7 @@ local function catalog(first: number?)
 	book.view = Window.book(list, false, i, function(n: number)
 		book.turned = true
 		if n > book.front then vise.storage.set("catalog_page", n - book.front) end
-	end)
+	end, "katalog", book.front)
 	if i <= book.front then up.seen() end
 	-- What GitHub says comes a moment later: the page slips in at the front, and the others move back by one.
 	company_api.catalog_tick = function(dt: number)
@@ -977,6 +1090,7 @@ local function catalog(first: number?)
 		local fresh = pages()
 		local to = shown + book.front - before
 		if before == 0 and book.front > 0 and not book.turned and up.unseen() then to = 1 up.seen() end
+		book.view.front = book.front
 		Window.rewrite(book.view, fresh, to)
 	end
 end
@@ -1186,7 +1300,7 @@ end
 local function take_gun()
 	local rows = {}
 	for i, key in st.guns do table.insert(rows, { gun_name(key), function() gun_out(i) end }) end
-	if #rows == 0 then tell("Der Waffenschrank ist leer.") else show(rows) end
+	if #rows == 0 then tell("Der Waffenschrank ist leer.") else show(rows, "Waffe nehmen", nil, "koffer") end
 end
 local function guns_menu() -- only where the game's own can't be had
 	show({
@@ -1197,10 +1311,10 @@ local function guns_menu() -- only where the game's own can't be had
 					show({ { "Ablegen, Aufsätze gehen verloren", function() gun_in(g[1]) end }, { "Abbrechen", function() end } })
 				end }) end
 			end
-			if #rows == 0 then tell("Du hast keine Waffe dabei, die hier hineinpasst.") else show(rows) end
+			if #rows == 0 then tell("Du hast keine Waffe dabei, die hier hineinpasst.") else show(rows, "Waffe ablegen", nil, "koffer") end
 		end },
 		{ string.format(tr("Waffe nehmen (%d)"), #st.guns), take_gun },
-	})
+	}, "Waffenschrank", nil, "koffer")
 end
 
 -- ---- clothes --------------------------------------------------------------------------------------------------------
@@ -1297,9 +1411,9 @@ local function clothes_menu()
 			keep()
 			log("Outfit gelöscht.")
 		end }) end
-		show(del)
+		show(del, "Outfit löschen", nil, "spind")
 	end }) end
-	if #rows == 0 then tell("Alle Plätze sind mit Outfits der anderen Figur belegt.") else show(rows) end
+	if #rows == 0 then tell("Alle Plätze sind mit Outfits der anderen Figur belegt.") else show(rows, "Kleidung", nil, "spind") end
 end
 
 -- The game's own wardrobe, as at a closet in a safehouse; our own outfits where that can't be had. You are shown at x, y, z,
@@ -1316,11 +1430,6 @@ local function tick_wardrobe(dt: number)
 	company_api.safe("fridge", company_api.fridge.tick, dt)
 	if dressed_up and not Stock.wardrobe_open() then busy, dressed_up = false, false end
 end
-local function closet(item: any) -- its doors open to its -Y; you stand in front of them with your back to it
-	local x, y, z = company_api.front_of(item)
-	x, y = x + math.sin(item.h) * 0.8, y - math.cos(item.h) * 0.8
-	wardrobe(x, y, ground_z(x, y, z) or item.z, item.h + math.pi)
-end
 
 -- ---- things in the camp you can use -----------------------------------------------------------------------------------
 
@@ -1329,7 +1438,7 @@ local function fridge_menu()
 	if st.snacks < SNACK_MAX then
 		table.insert(rows, { string.format(tr("Vorräte auffüllen $%d"), (SNACK_MAX - st.snacks) * SNACK_PRICE), fill })
 	end
-	show(rows)
+	show(rows, "Kühlbox", nil, "kuehl")
 end
 local function rod_menu()
 	if carries(ROD) then tell("Deine Angel hast du schon dabei. Such dir Wasser.") return end
@@ -1337,33 +1446,49 @@ local function rod_menu()
 	log("fishing rod: " .. tostring(r))
 	if r ~= 1 then tell("Das Spiel gibt die Angel gerade nicht heraus.") end
 end
-local function shower()
-	local p = me()
-	try("PED::CLEAR_PED_BLOOD_DAMAGE", "h->", p)
-	try("PED::CLEAR_PED_ENV_DIRT", "h->", p)
-	log("Frisch geduscht.")
+-- In a block of their own: a script may have 200 local names at the most, and this one is close to that.
+local USE: any = nil
+do
+	local function shower(item: any)
+		if camp and item and company_api.shower.start(item, camp) then log("showering") return end -- the scene
+		local p = me() -- there is no room to stand: clean at once
+		try("PED::CLEAR_PED_BLOOD_DAMAGE", "h->", p)
+		try("PED::CLEAR_PED_ENV_DIRT", "h->", p)
+		log("Frisch geduscht.")
+	end
+	-- Into the tent, to sit there or lie down. All in its own frame; its way out is toward its -Y. What goes on in there: camp_life_tent
+	-- and camp_life_sleep; way: the old way of lying there, when the new one can't be.
+	local function tent(item: any)
+		if busy then return end
+		if on_mission() then tell("Während einer Mission geht das nicht.") return end
+		local bed = { way = { 0, 0.05, 0.97, 0 }, sx = 0, sy = -2.0, sz = 1.0, sh = math.pi, tent = true }
+		if Bed.enter(item.obj, bed) then busy = true else sleep(item.obj, bed) end
+	end
+	-- Turned round, it says the opposite: other campers stay away. The ranger and the animals don't care.
+	local function turn_sign(item: any)
+		local c = camp
+		if not c or c.list[c.i] then return end
+		local off = not vise.storage.get("no_visits")
+		vise.storage.set("no_visits", if off then true else nil)
+		log("other campers " .. (if off then "stay away" else "are welcome"))
+		take_away(item)
+		table.remove(c.list, table.find(c.list, item) :: number)
+		table.insert(c.list, { f = if off then 77 else 76, x = item.x, y = item.y, z = item.z, h = item.h, up = item.up })
+		c.i = #c.list
+	end
+	local function closet(item: any) -- its doors open to its -Y; you stand in front of them with your back to it
+		local x, y, z = company_api.front_of(item)
+		x, y = x + math.sin(item.h) * 0.8, y - math.cos(item.h) * 0.8
+		wardrobe(x, y, ground_z(x, y, z) or item.z, item.h + math.pi)
+	end
+	USE = { catalog = { "Campingkatalog ansehen", function() catalog() end }, map = { "Landkarte ansehen", function() Places.menu() end },
+		bowl = { "Futternapf", function(item: any) Company.menu(item) end }, tent = { "Zelt betreten", tent }, sign = { "Schild umdrehen", turn_sign }, fridge = { "Vorräte", function(item: any) company_api.open_cooler(item) end }, guns = { "Waffenschrank", guns_menu }, clothes = { "Kleidung", closet },
+		mat = { "Meditieren", function(item: any) if not company_api.meditate.start(item) then Sport.sit(item) end end },
+		diary = { "Reisetagebuch lesen", function() Diary.open() end },
+		workshop = { "Werkstatt", function() if camp then company_api.tuning.start(camp.camper) end end },
+		fish = { "Angel nehmen", rod_menu }, shower = { "Duschen", shower },
+		curls = { "Hanteltraining", function(item: any) if camp then company_api.curls.start(item, camp.list) end end } }
 end
--- Lying in the tent, in its own frame; its way out is toward its -Y. The night in there: camp_life_tent; way: the old way.
-local function tent(item: any)
-	sleep(item.obj, { way = { 0, 0.05, 0.97, 0 }, sx = 0, sy = -2.0, sz = 1.0, sh = math.pi, tent = true })
-end
--- Turned round, it says the opposite: other campers stay away. The ranger and the animals don't care.
-local function turn_sign(item: any)
-	local c = camp
-	if not c or c.list[c.i] then return end
-	local off = not vise.storage.get("no_visits")
-	vise.storage.set("no_visits", if off then true else nil)
-	log("other campers " .. (if off then "stay away" else "are welcome"))
-	take_away(item)
-	table.remove(c.list, table.find(c.list, item) :: number)
-	table.insert(c.list, { f = if off then 77 else 76, x = item.x, y = item.y, z = item.z, h = item.h, up = item.up })
-	c.i = #c.list
-end
-local USE = { catalog = { "Campingkatalog ansehen", function() catalog() end }, map = { "Landkarte ansehen", function() Places.menu() end },
-	bowl = { "Futternapf", function(item: any) Company.menu(item) end }, tent = { "Im Zelt schlafen", tent }, sign = { "Schild umdrehen", turn_sign }, fridge = { "Vorräte", function(item: any) company_api.open_cooler(item) end }, guns = { "Waffenschrank", guns_menu }, clothes = { "Kleidung", closet },
-	mat = { "Meditieren", function(item: any) if not company_api.meditate.start(item) then Sport.sit(item) end end },
-	diary = { "Reisetagebuch lesen", function() Diary.open() end },
-	fish = { "Angel nehmen", rod_menu }, shower = { "Duschen", shower } }
 
 -- ---- trailer --------------------------------------------------------------------------------------------------------
 -- Coupling is the game's own business. What hangs on a kept camper is remembered and hung on again after a load.
@@ -1421,9 +1546,11 @@ local function put_back(name: string)
 		end)
 	end)
 end
+company_api.put_back = put_back
 local function tick_kept(dt: number)
 	if not gen then return end
 	local px, py, pz = pos(me())
+	company_api.strangers(dt)
 	for _, name in SLOTS do
 		local s, l = st[name], live[name]
 		if s.model == "" then continue end
@@ -1435,7 +1562,8 @@ local function tick_kept(dt: number)
 				log(name .. " is a wreck")
 				l.h, l.wreck = nil, 0
 				try("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(h))
-				if is_own(name) then
+				if s.reg then s.camp = 0 -- Scooter Bros has it mended
+				elseif is_own(name) then
 					s.lost, s.camp = 1, 0
 					tell("Dein Camper ist Schrott. Ersatz bestellst du in der App Immersive Camping.", 8)
 				else
@@ -1445,11 +1573,31 @@ local function tick_kept(dt: number)
 				continue
 			end
 			if dead then continue end
+			if l.double then company_api.seek(name, dt) if live[name] ~= l then continue end end
+			if not s.reg then
+				s.reg = Look.papers(h)
+				if s.reg then
+					log(string.format("%s is registered with the game, %08X", name, s.reg))
+					local own = if is_own(name) then nil else company_api.own_place(is_van(name))
+					if own then company_api.move_slot(name, own) else keep() end
+					continue
+				end
+			end
+			l.shop = company_api.in_shop(h) or l.shop and (try("INTERIOR::GET_INTERIOR_FROM_ENTITY", "h->i32", h) or 0) ~= 0 -- you may be out before it is sold
 			l.note += dt
 			if not l.clean and (l.back or is_own(name)) then l.clean = Look.mine(h) end
 			if l.dress then
 				l.dress -= dt
 				if l.dress <= 0 then l.dress = nil look_put(name, h) end
+			end
+			if l.settle then
+				l.settle -= dt
+				local x, y, z = pos(h)
+				if h == current_vehicle() then l.settle = nil
+				elseif l.settle <= 0 then
+					l.settle = nil
+					if dist(x, y, z, s.x, s.y, s.z) > 0.4 then company_api.place(name, h) end
+				end
 			end
 			local x, y, z = pos(h)
 			local still = speed(h) < 0.5
@@ -1481,8 +1629,14 @@ local function tick_kept(dt: number)
 			end
 			continue
 		end
+		if l.h and l.shop and not current_vehicle() and dist(px, py, pz, s.x, s.y, s.z) < 60 then -- gone while you sat in it in a workshop: sold
+			log(name .. " was sold in the workshop")
+			company_api.release(name)
+			continue
+		end
 		l.h = nil
 		if s.lost == 1 then continue end
+		if s.reg then company_api.seek(name, dt) continue end
 		if dist(px, py, pz, s.x, s.y, s.z) > SPAWN_M then l.tries = 0 continue end -- a new visit
 		if job or l.tries >= 3 or on_mission() then continue end
 		local there = vehicle_at(s.x, s.y, s.z, 5.0, s.model) -- the game kept it itself
@@ -1621,29 +1775,25 @@ local function at_dealer(): boolean
 	return dist(x, y, 0, DEALER.x, DEALER.y, 0) < DEALER.r and math.abs(z - DEALER.z) < 30
 end
 local function buy_menu() -- the dealer is the one in the app, here on his own ground
-	if not gen then tell("Lade zuerst einen Spielstand.") return end
+	if not gen then tell("Der Spielstand wird noch gelesen. Gleich noch einmal versuchen.") return end
+	company_api.saves.tell()
 	company_api.app.open("dealer")
 end
 local function bed_known(model: string): boolean return (vise.storage.get("bed_" .. model) or Inside.BEDS[model]) ~= nil end
 local function camper_menu(v: string)
 	local rows = {}
 	if speed(v) > 0.5 then tell("Halte zuerst an.") return end
-	if camp and camp.camper == v then
+	local model = (info(model_of(v)) :: any).model
+	local body = { company_api.length(v) }
+	local standing = camp ~= nil and camp.camper == v
+	local at_left = if standing then camp.m < 0 else vise.storage.get("camp_left_" .. model) == true
+	if standing then
 		table.insert(rows, { "Camp einrichten", function() Build.start() end })
+		table.insert(rows, { "Layout wechseln", function()
+			local c = camp
+			Templates.choose(model, at_left, body, true, function() if camp == c then company_api.rebuild(c, "another setup") end end)
+		end })
 		table.insert(rows, { "Camp abbauen", function() pack_up("menu") end })
-	else -- there is one camp at a time; on which side of the camper is yours to say, the side of the last time comes first
-		local model = (info(model_of(v)) :: any).model
-		local at_left, door_left = vise.storage.get("camp_left_" .. model) == true, company_api.door_left(v)
-		for _, left in { at_left, not at_left } do
-			table.insert(rows, { (if camp then tr("Camp hierher verlegen: ") else tr("Camp aufbauen: ")) .. (if left then tr("links") else tr("rechts")) .. (if door_left == left then tr(" (Türseite)") else ""), function()
-				if on_mission() then tell("Während einer Mission geht das nicht.") return end
-				Templates.build(model, function()
-					if not exists(v) or speed(v) > 0.5 then return end
-					pack_up("another camp")
-					if set_up(v, nil, left) then vise.storage.set("camp_left_" .. model, if left then true else nil) end
-				end)
-			end })
-		end
 	end
 	if not slot_of(v) then -- a caravan has no wheel to sit at: this keeps it, and so does having been inside
 		local van = model_of(v) == VOYAGER
@@ -1652,8 +1802,40 @@ local function camper_menu(v: string)
 			else tell("Das geht gerade nicht.") end
 		end })
 	end
+	local here_slot = slot_of(v)
+	if here_slot then -- the caravan on the hook
+		local tow = company_api.tow
+		if tow.on(here_slot) then table.insert(rows, { "Wohnanhänger abkuppeln", function() tow.stop("menu") tell("Wohnanhänger abgekuppelt.") end })
+		elseif tow.near(here_slot) then table.insert(rows, { "Wohnanhänger ankuppeln", function() local van = tow.near(here_slot) if van then tow.start(here_slot, van) end end })
+		elseif tow.lacks(here_slot) then table.insert(rows, { "Zum Ankuppeln fehlt die Anhängerkupplung (Camp-Werkstatt)", function() end, true }) end
+	end
 	if not bed_known(model_of(v)) then table.insert(rows, { "Schlafen", function() sleep(nil, nil) end }) end
-	show(rows)
+	local m = company_api.garage.model(model)
+	if standing then
+		local f, place = company_api.garage.facts(model), Places.here()
+		local about: any = { name = m.name, left = at_left, picture = { "camp_life_camps_" .. string.lower(m.short) .. ".jpg", 0.001, 0.001, 0.499, 0.249 }, lines = { { "Layout", tr(Templates.label(model)) } } }
+		if f.length then table.insert(about.lines, { "Länge", string.format(if tr.german() then "%s m" else "%s m", (string.gsub(string.format("%.1f", f.length), "%.", if tr.german() then "," else "."))) }) end
+		if f.seats then table.insert(about.lines, { "Sitzplätze", tostring(f.seats) }) end
+		table.insert(about.lines, { "Teile im Camp", tostring(#camp.list) })
+		if place then table.insert(about.lines, { "Standort", tr(Places.places[place][1]) }) end
+		show(rows, "Inhalt", nil, "inhalt", about)
+		return
+	end
+	-- No camp here: the manual opens at step one. There is one camp at a time; the side of the last time is the one shown first.
+	local door_left = company_api.door_left(v)
+	local function build(left: boolean)
+		if not exists(v) or speed(v) > 0.5 then return end
+		pack_up("another camp")
+		if set_up(v, nil, left) then vise.storage.set("camp_left_" .. model, if left then true else nil) end
+	end
+	local items = {}
+	for _, left in { true, false } do
+		table.insert(items, { name = (if camp then tr("Camp hierher verlegen: ") else tr("Camp aufbauen: ")) .. (if left then tr("links") else tr("rechts")) .. (if door_left == left then tr(" (Türseite)") else ""), left = left, door = door_left == left, fn = function()
+			if on_mission() then tell("Während einer Mission geht das nicht.") return end
+			Templates.choose(model, left, body, false, function() build(left) end)
+		end })
+	end
+	Window.grid({ look = "seite", title = "Camp aufbauen", model = string.lower(m.short), items = items, i = if at_left then 1 else 2, more = if #rows > 0 then function() show(rows, m.short, nil, "anleitung") end else nil })
 end
 
 -- ---- doors, beds and the wheel --------------------------------------------------------------------------------------
@@ -1773,7 +1955,7 @@ for k, v in {
 	-- for arranging the camp
 	furn = FURN, ext = EXT, item_max = ITEM_MAX, site = function(): any return camp end, fit = place, side = side_at, settle = settle, take_away = take_away,
 	size_of = size_of, clear_line = clear_line, below = below, free_spot = free_spot, layout_now = layout_now, keep_standard = keep_standard, owned = owned,
-	has_standard = function(model: string): boolean return st.layouts[model] ~= nil end,
+	has_standard = function(model: string): boolean return st.layouts[model] ~= nil end, standard_of = function(model: string): any return st.layouts[model] end, size_of = size_of,
 	rebuild = function(c: any, why: string)
 		if camp ~= c then return end
 		pack_up(why, true)
@@ -1797,6 +1979,7 @@ company_api.safe = function(name: string, fn: (...any) -> ...any, ...: any) -- o
 	if not ok and not company_api.failed[name] then company_api.failed[name] = true log("ERROR in " .. name .. ": " .. tostring(why)) end
 end
 company_api.failed = {}
+company_api.saves = require("camp_life_saves")({ log = log, tell = tell })
 Window = require("camp_life_window")(company_api)
 company_api.window = Window
 Company = require("camp_life_company")(company_api)
@@ -1804,8 +1987,7 @@ Places = require("camp_life_places")(company_api)
 company_api.places, company_api.kinds, company_api.names = Places.places, Company.kinds, Company.names
 company_api.rewards = Places.rewards
 company_api.name_of = Company.name_of
-company_api.save_get = function(name: string): (any, any) return vise.gameui.save_get(name) end
-company_api.save_set = function(name: string, g: number, text: string): (any, any) return vise.gameui.save_set(name, g, text) end
+company_api.save_get, company_api.save_set = company_api.saves.get, company_api.saves.set
 -- Out of your sight: behind the camera, or very far away. Measured wide enough for a 32:9 screen.
 function company_api.unseen(x: number, y: number, z: number): boolean
 	local ok, cx, cy = pcall(N, "CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
@@ -1913,6 +2095,12 @@ company_api.rest = function(v: string, bed: any) sleep(v, bed) end
 company_api.out_of = function(ped: string, v: string) pcall(N, "TASK::TASK_LEAVE_VEHICLE", "h,h,i32,h,u64,i32->", ped, v, 16, NONE, ZERO64, 0) end -- at once, without the way out
 company_api.bed_of = function(v: string): any return Inside.BEDS[model_of(v)] end
 company_api.wants_out = function(): boolean return try("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, EXIT) == true end
+-- "Back", as the game reads it (its menus, its scripts, its front end): also on a controller that VISE does not know, like a PlayStation one.
+company_api.cancels = function(): boolean
+	for _, a in { 0x308588E6, 0x22A3B800, 0x156F7119 } do if try("PAD::IS_CONTROL_PRESSED", "i32,u32->b", 0, a) == true then return true end end
+	return false
+end
+company_api.snack_max = SNACK_MAX
 company_api.lounge = require("camp_life_lounge")(company_api)
 Bed = require("camp_life_sleep")(company_api)
 -- The game's own scene on the yoga mat, and its own drinks out of the fridge that is built in.
@@ -1929,7 +2117,9 @@ company_api.open_cooler = function(item: any)
 	company_api.open_fridge(item.obj, if chest then { dx = x, dy = (y1 + y2) / 2, dz = z2 + 0.12, at = { x, (y1 + y2) / 2, z2 - 0.12 } }
 		else { dx = x, dy = y1 - 0.05, dz = z2 * 0.7, at = { x, y1 + 0.22, z2 * 0.7 } })
 end
-company_api.stop_all = function() Bed.stop() company_api.meditate.stop() company_api.fridge.stop() company_api.bell.put_back() end
+company_api.shower = require("camp_life_shower")(company_api)
+company_api.curls = require("camp_life_curls")(company_api)
+company_api.stop_all = function() Bed.stop() company_api.curls.stop() company_api.shower.stop() company_api.meditate.stop() company_api.fridge.stop() company_api.bell.put_back() end
 -- The app on the phone: where camping is allowed, and where you have been.
 company_api.places_at = Places
 company_api.kept = function(): { any } -- the campers kept, each where it is now, also while you drive it
@@ -1955,6 +2145,7 @@ company_api.more_slots = table.move(SLOTS, MAIN + 1, #SLOTS, 1, {})
 company_api.live = function(name: string): Live return live[name] end
 company_api.adopt = adopt
 company_api.has_camp = function(h: string?): boolean return camp ~= nil and h ~= nil and camp.camper == h end
+company_api.camp_goes_to = function(old: string, h: string) if camp and camp.camper == old then camp.camper = h end end -- another one in the very same place
 company_api.pack_if = function(h: string) if company_api.has_camp(h) then pack_up("the camper goes") end end
 company_api.stand = function(name: string, v: string) -- from now on this vehicle is the one of that slot
 	local s = st[name]
@@ -1967,10 +2158,11 @@ company_api.stand = function(name: string, v: string) -- from now on this vehicl
 end
 company_api.release = function(name: string) -- not kept any more; if it stands there, the game clears it some time
 	local h = live[name].h
-	if h and exists(h) then try("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(h)) end
+	if h and exists(h) and not st[name].reg then try("ENTITY::SET_ENTITY_AS_NO_LONGER_NEEDED", "buf->", buffer.fromstring(h)) end
 	st[name], st.names[name] = empty_slot(), nil
 	live[name] = { h = nil, wreck = 0, note = 0, tries = 0, couple = 0 }
 	vise.storage.set("look_" .. name, nil)
+	company_api.fitted(name)
 	keep()
 end
 company_api.move_slot = function(from: string, to: string)
@@ -1979,6 +2171,7 @@ company_api.move_slot = function(from: string, to: string)
 	live[from] = { h = nil, wreck = 0, note = 0, tries = 0, couple = 0 }
 	vise.storage.set("look_" .. to, vise.storage.get("look_" .. from))
 	vise.storage.set("look_" .. from, nil)
+	company_api.fitted(from, to)
 	local h = live[to].h
 	if is_own(to) and h and exists(h) then try("VEHICLE::SET_VEHICLE_IS_STOLEN", "h,b->", h, false) end
 	keep()
@@ -1991,7 +2184,7 @@ end
 -- Puts a kept camper somewhere else; z: the ground there.
 company_api.bring = function(name: string, x: number, y: number, z: number, h: number): boolean
 	local s, l = st[name], live[name]
-	if not gen or not s or not l or s.model == "" or s.lost == 1 or on_mission() then return false end
+	if not gen or not s or not l or s.model == "" or s.lost == 1 or s.reg or on_mission() then return false end -- a registered one: Scooter Bros
 	local v = l.h
 	if v and exists(v) then
 		if v == current_vehicle() then return false end
@@ -2015,6 +2208,15 @@ company_api.bring = function(name: string, x: number, y: number, z: number, h: n
 	return true
 end
 company_api.garage = require("camp_life_garage")(company_api)
+company_api.look_keep, company_api.slot_of, company_api.day = look_keep, slot_of, function(): number return st.diary.nights + 1 end
+company_api.mounts = require("camp_life_mounts")(company_api)
+company_api.tuning = require("camp_life_tuning")(company_api)
+company_api.tow = require("camp_life_tow")(company_api)
+company_api.fitted = function(from: string, to: string?) -- what the workshop did to a camper goes with it to another slot, or away with it
+	for _, m in { company_api.mounts, company_api.tuning } do if to then m.move(from, to) else m.forget(from) end end
+	if company_api.tow.on(from) then company_api.tow.stop("the camper goes") end
+	vise.storage.set("tow_" .. from, nil)
+end
 company_api.sky = require("camp_life_sky")(company_api)
 company_api.check = require("camp_life_check")(company_api)
 company_api.app = require("camp_life_app")(company_api)
@@ -2154,6 +2356,9 @@ local function find_wants(): { [string]: any }
 	end
 	Company.wants(at)
 	if inside then return w end
+	if Company.calls() then -- a ranger or the police want an answer: only they and the door (it has another button)
+		return { visit = w.visit, door = w.door }
+	end
 	if camp then
 		for i, item in camp.list do
 			local use = USE[(FURN[item.f] :: any).role or ""]
@@ -2345,13 +2550,16 @@ end
 
 local slow, asked = 0, 0
 local function sync() -- another save loaded: its data counts, and nothing of the last one is ours any more
-	local g, text = vise.gameui.save_get(BLOB)
+	company_api.saves.tick(0.5, BLOB)
+	local g, text, why = company_api.saves.get(BLOB)
 	if type(g) ~= "number" then gen = nil return end
 	if g == gen then return end
 	pack_up("a save was loaded", true)
 	Window.close()
 	if lying then get_up() end
 	company_api.stop_all()
+	company_api.tuning.stop()
+	company_api.tow.clear()
 	gen, last, job, save_in, clock, gun_wait = g, nil, nil, nil, nil, nil
 	nearby, busy = nil, false
 	forget()
@@ -2365,11 +2573,12 @@ local function sync() -- another save loaded: its data counts, and nothing of th
 	if type(text) == "string" and text ~= "" then
 		local s = decode(text)
 		if s then st = s else log("the save's data can't be read") end
-	end
+	elseif why == "not_read" then log("VISE could not read this save's data: nothing new is kept until the next load") end
 	company_api.garage.load()
 	local kept = {}
 	for _, n in SLOTS do if st[n].model ~= "" then table.insert(kept, n) end end
 	log(string.format("save %d: kept %s", g, if #kept == 0 then "none" else table.concat(kept, " ")))
+	company_api.garage.refund()
 	if not Stock.there() then log("plugins\\besitz.asi does not answer: sleeping and clothes the simple way") end
 end
 
@@ -2382,6 +2591,8 @@ vise.on_tick(function(dt: number)
 	safe("menu", GameUI.update)
 	safe("clips", company_api.clips.tick, dt)
 	safe("lounge", company_api.lounge.tick, dt)
+	safe("shower", company_api.shower.tick, dt)
+	safe("curls", company_api.curls.tick, dt)
 	safe("chair", company_api.lounge.chair, dt)
 	safe("standing", company_api.lounge.standing, dt)
 	safe("window", Window.tick, dt)
@@ -2393,6 +2604,9 @@ vise.on_tick(function(dt: number)
 	safe("Build.tick", Build.tick, dt)
 	safe("Company.fades", Company.fades, dt)
 	safe("Rods.tick", Rods.tick, dt)
+	safe("mounts", company_api.mounts.tick, dt)
+	safe("workshop", company_api.tuning.tick, dt)
+	safe("caravan", company_api.tow.tick, dt)
 	safe("tick_guns", tick_guns, dt)
 	safe("tick_dressing", tick_dressing, dt)
 	safe("Voice.tick", Voice.tick, dt)
@@ -2420,7 +2634,7 @@ vise.on_tick(function(dt: number)
 		mark("dealer", gen ~= nil, DEALER.x, DEALER.y, DEALER.z, "Camper-Händler", true)
 		for _, n in SLOTS do
 			local s = st[n]
-			mark(n, gen ~= nil and s.model ~= "" and s.lost == 0, s.x, s.y, s.z, if is_van(n) then "Wohnanhänger" else "Camper")
+			mark(n, gen ~= nil and s.model ~= "" and s.lost == 0 and (not s.reg or s.camp == 1 and live[n].h == nil), s.x, s.y, s.z, if is_van(n) then "Wohnanhänger" else "Camper")
 		end
 	end
 	if asked >= 0.25 then
@@ -2441,8 +2655,9 @@ vise.on_tick(function(dt: number)
 end)
 
 vise.on_unload(function(reason: string)
+	pcall(Window.pages.clear)
 	if lying and reason ~= "shutdown" then get_up() end
-	if reason ~= "shutdown" then company_api.stop_all() company_api.marks.clear() company_api.lounge.halt() company_api.lounge.clear() end
+	if reason ~= "shutdown" then company_api.stop_all() company_api.tuning.stop() company_api.tow.clear() company_api.mounts.clear() company_api.marks.clear() company_api.lounge.halt() company_api.lounge.clear() end
 	pack_up("unload " .. tostring(reason), true)
 	if reason ~= "shutdown" then Company.clear() Sport.clear() end
 	no_action()
@@ -2477,4 +2692,4 @@ pcall(vise.exports.provide, "camp_life.bring", function(name: string, x: number,
 	if o and o.slot == name then return false end -- our own driver has it already
 	return company_api.bring(name, x, y, z, h)
 end)
-log("loaded, version 47, Immersive Camping 1.0.1")
+log("loaded, version 61, Immersive Camping 1.1.0")

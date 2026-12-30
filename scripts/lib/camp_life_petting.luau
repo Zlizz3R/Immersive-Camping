@@ -2,9 +2,11 @@
 -- its own prompt, and that only for dogs and cats; here every animal of yours gets them. There is a set for cats and for three sizes
 -- of dogs, for a man and for a woman, and to each a movement of the animal, which only fits the bones of dogs and cats.
 -- Measured on 27 December 2026 at the game's own petting: the dog stands 0.76 m in front of you, and you have a set of three strokes.
+-- Feeding and scolding lie beside it, each three times, with the animal's part; they are done squatting too (measured on 28 December).
 local Clips = require("camp_life_clips")
-local DICT = "gameplay@creatures@land@mammal@%s@interaction@%s@%s" -- size, female or male, idle or pat
-local DOWN_S, PAT_S, UP_S, COMES_S = 2.5, 5.4, 1.5, 4.0 -- seconds; the last: how long it may take to come to your hand
+local DICT = "gameplay@creatures@land@mammal@%s@interaction@%s@%s" -- size, female or male, idle, pat, feed or scold
+local DOWN_S, UP_S, COMES_S = 2.5, 1.5, 4.0 -- seconds; the last: how long it may take to come to your hand
+local LASTS: { [string]: { number } } = { pat = { 5.4, 5.4, 5.4 }, feed = { 5.4, 4.3, 5.1 }, scold = { 3.1, 3.5, 4.0 } } -- the three of each
 local FAR_M = 1.7 -- one that is still farther away then gets only the small gesture
 local AWAY_M = 2.2 -- and when it runs off meanwhile, you stand up again
 local MOVE = { 0x4D8FB4C1, 0xFDA83190 } -- the stick: who walks away stops stroking
@@ -19,7 +21,7 @@ SIZES[19], SIZES[20] = CAT, CAT
 for _, i in { 38, 42 } do SIZES[i] = MID end -- goat, bobcat
 for _, i in { 45, 47, 48 } do SIZES[i] = TALL end -- boar, panther, bear
 
--- hands: { walk(h, x, y, z, pace), face(h, at, ms), small() = the small gesture, on_feet() = you stand there with nothing else to do }
+-- hands: { walk(h, x, y, z, pace), face(h, at, ms), small(what) = the small gesture, on_feet() = you stand there with nothing else to do }
 return function(api: any, hands: any): any
 	local M: any = { size = function(kind: number): any return SIZES[kind] or TINY end }
 	local run: any = nil -- { h, size, sex, step, t, held }
@@ -31,8 +33,10 @@ return function(api: any, hands: any): any
 	local function done()
 		if not run then return end
 		if run.dog then Clips.stop(run.h) end
+		local after = run.after
 		run = nil
 		api.set_busy(false)
+		if after then after() end
 	end
 	local function up()
 		play(api.me(), "idle", "exit", 0.3)
@@ -51,11 +55,11 @@ return function(api: any, hands: any): any
 		return math.sqrt((ax - x) ^ 2 + (ay - y) ^ 2)
 	end
 	function M.active(): boolean return run ~= nil end
-	-- woman: Lucia. false: not now, and the caller does something smaller.
-	function M.start(kind: number, h: string, woman: boolean): boolean
+	-- woman: Lucia. what: pat, feed or scold. after: called at its end, however it ends. false: not now, and the caller does something smaller.
+	function M.start(kind: number, h: string, woman: boolean, what: string?, after: (() -> ())?): boolean
 		if run or not hands.on_feet() then return false end
-		run = { h = h, size = M.size(kind), sex = if woman then "female" else "male", go = 0 }
-		for _, set in { "idle", "pat" } do api.try("STREAMING::REQUEST_ANIM_DICT", "u32->", vise.joaat(string.format(DICT, run.size[1], run.sex, set))) end
+		run = { h = h, size = M.size(kind), sex = if woman then "female" else "male", go = 0, what = what or "pat", after = after }
+		for _, set in { "idle", run.what } do api.try("STREAMING::REQUEST_ANIM_DICT", "u32->", vise.joaat(string.format(DICT, run.size[1], run.sex, set))) end
 		api.set_busy(true)
 		hands.face(api.me(), h, 1500)
 		step("near", COMES_S)
@@ -83,7 +87,7 @@ return function(api: any, hands: any): any
 				end
 				return
 			end
-			if d > FAR_M then done() hands.small() return end
+			if d > FAR_M then hands.small(run.what) done() return end
 			hands.face(run.h, me, 14000)
 			hands.face(me, run.h, 600)
 			step("turn", 0.6)
@@ -95,9 +99,10 @@ return function(api: any, hands: any): any
 		elseif run.t > 0 then return
 		elseif run.step == "down" then
 			local n = math.random(3)
-			play(me, "pat", "pat_0" .. n, 0.25)
-			if run.size[3] then run.dog = true play(run.h, "pat", "pat_0" .. n .. "_animal", 0.3) end
-			step("pat", PAT_S)
+			local clip = run.what .. "_0" .. n
+			play(me, run.what, clip, 0.25)
+			if run.size[3] then run.dog = true play(run.h, run.what, clip .. "_animal", 0.3) end
+			step("pat", LASTS[run.what][n])
 		elseif run.step == "pat" then up()
 		else Clips.stop(me) done() end
 	end

@@ -3,6 +3,7 @@
 -- role: what you can do at it. top: height of a table's top. Everything faces its own -Y.
 -- places: a reward, yours once you have found that many places.
 -- gone: only in old saves, it is not put up any more.
+-- words: on which side of it the game hangs its own prompt ("left" is its -X); beside the camper that side is turned to the camp.
 -- wall: hangs on the camper's side, so it can't be carried around. span: from where to where it reaches along the side, in
 -- metres from its own place; the camp measures the side there and hangs it on it.
 local P = "prop_am_"
@@ -62,7 +63,7 @@ local FURN = {
 	{ P .. "fishing_bucket_01a", "Angeleimer" },
 	{ P .. "rod_tripod_01a", "Rutenständer", role = "fish" },
 	{ P .. "beach_shower_01a", "Outdoor-Dusche", hidden = true, gone = true }, -- 55
-	{ P .. "coolbox_04b", "Kühlbox", role = "fridge" }, -- open, bottles on ice; the game itself hands out a Patriot beer here, so there is nothing of ours at it
+	{ P .. "coolbox_04b", "Kühlbox", role = "fridge", words = "left" }, -- open, bottles on ice; the game itself hands out a Patriot beer here, so there is nothing of ours at it
 	{ P .. "torch_tiki_01a", "Tiki-Fackel" },
 	{ P .. "parasol_03a_lights", "Sonnenschirm mit Lichtern" }, -- up to version 20 an awning on the wall
 	{ P .. "towels_hanging_01b", "Handtücher" },
@@ -97,9 +98,31 @@ local FURN = {
 	-- The game itself offers its workout at kettlebells that stand upright: 26, 40 and 62 pounds, the last once you are strong enough.
 	{ P .. "weight_bell_01a", "Kettlebell" }, -- 87
 	{ P .. "weight_bell_01c", "Kettlebell" },
-	{ P .. "dumbbell_01a", "Kurzhantel" },
+	{ P .. "dumbbell_01a", "Kurzhantel", role = "curls" }, -- the game has nothing to do at them: camp_life_curls
 	{ P .. "weight_bell_01e", "Kettlebell" }, -- 90
 	{ P .. "coolbox_01a", "eCola-Kühlbox", role = "fridge" }, -- the same without alcohol: here the game hands out an eCola
+	-- Up to version 53 these rode along on the camper ("Ausbau"); what is fixed to it now comes from the workshop (camp_life_mounts), these are for the camp.
+	{ P .. "solarpanel_03a", "Solarpanel", hidden = true, gone = true }, -- 92; it belongs on the roof, the workshop puts it there
+	{ P .. "satellite_dish_04a", "Satellitenschüssel", hidden = true, gone = true }, -- the same: up on the roof
+	{ P .. "scrap_truck_wheel_01a", "LKW-Ersatzrad" },
+	{ P .. "jerrycan_01a", "Reservekanister" }, -- 95
+	{ P .. "toolbox_02a", "Werkzeugkiste" },
+	{ P .. "crate_plastic_08a", "Transportkiste" },
+	{ P .. "luggage_06a", "Reisetasche" },
+	{ P .. "inflatable_alligator_01a", "Schwimmalligator" },
+	{ P .. "flagpole_wall_us_01a", "Flagge: USA", wall = true, span = { -0.06, 0.06 } }, -- 100
+	{ P .. "flagpole_wall_leonida_state_01a", "Flagge: Leonida", wall = true, span = { -0.06, 0.06 } },
+	-- The workshop: at its tool chest you change the camper.
+	{ P .. "tool_drawer_01b", "Werkzeugwagen", role = "workshop" }, -- 102
+	{ P .. "car_jack_02a", "Wagenheber" },
+	{ P .. "axle_stand_01a", "Unterstellbock" },
+	{ P .. "compressor_02a", "Kompressor" }, -- 105
+	{ P .. "tyre_new_01b", "Reifenstapel" },
+	{ P .. "engine_hoist_01a", "Motorkran" },
+	{ P .. "car_engine_block_new_01a", "Motorblock" },
+	{ P .. "oil_drain_tank_01a", "Altölwagen" },
+	{ P .. "worklight_01a", "Baustrahler" }, -- 110
+	{ P .. "tool_bench_01a", "Werkbank mit Lochwand" },
 }
 -- What you buy for the camp, one by one; it then counts for every camper. The order is stored in saves: only ever add at
 -- the end. A long list gets a second page. Furniture that is in none of them (fires, chairs, wood) is free.
@@ -116,10 +139,12 @@ local EXT = {
 	{ name = "Grill und Kocher", price = 700, has = { 20, 21, 22, 35, 36 } },
 	{ name = "Licht und Strom", price = 300, has = { 34, 57, 61, 62, 68, 79 } },
 	{ name = "Musik", price = 1200, has = { 37, 38, 39, 40, 41, 42 } },
-	{ name = "Deko", price = 400, has = { 43, 46, 47, 48, 49, 50, 51 } }, -- the mat too, if you bought it before the workout corner came
+	{ name = "Deko", price = 400, has = { 43, 46, 47, 48, 49, 50, 51, 99, 100, 101 } }, -- the mat too, if you bought it before the workout corner came
 	{ name = "Tauchausrüstung", price = 1500, has = { 63, 64, 65 } },
 	{ name = "Workout-Ecke", price = 180, has = { 60, 87, 88, 89, 90 },
-		note = "Auf der Yogamatte kannst du meditieren, das füllt den Fokus. An den Kettlebells trainierst du wie im Fitnessstudio." },
+		note = "Auf der Yogamatte kannst du meditieren, das füllt den Fokus. An den Kettlebells trainierst du wie im Fitnessstudio, mit den Kurzhanteln die Arme." },
+	{ name = "Werkstatt", price = 4500, has = { 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 94, 95, 96, 97, 98 }, -- 15
+		note = "Am Werkzeugwagen baust du deinen Camper um, auch den Wohnwagen: Lack und Folien, Räder, Höhe, Leistung und alles, was aufs Dach passt. Es bleibt dran, wenn du losfährst." },
 }
 for i, e in EXT do for _, f in e.has do (FURN[f] :: any).ext = i end end
 -- { furniture, metres right of the camper's middle, metres ahead of it, how it is turned, height over the ground }
@@ -144,6 +169,8 @@ local CAMPS = {
 		{ 73, 5.2, 0.5, 0 }, { 84, 6.1, 0.4, 0.2 },
 		{ 87, 8.75, 1.60, 0 }, { 88, 9.35, 1.60, 0 }, { 90, 9.95, 1.60, 0 }, { 89, 8.80, 3.02, 0 }, { 89, 8.80, 3.50, 0 },
 		{ 67, 1.31, -2.3, OUT, 2.6 }, { 67, 1.31, -0.82, OUT, 2.6 }, { 67, 1.31, 0.66, OUT, 2.6 }, { 68, 1.31, -6.4, OUT, 2.6 },
+		 { 99, 10.1, 4, 0.6 }, { 100, 1.31, 3.1, OUT, 1.6 }, { 101, 1.31, -6.5, OUT, 1.6 },
+		{ 102, 10, -2.2, -OUT }, { 105, 10.05, -3.32, -OUT }, { 103, 10.05, -3.88, -OUT }, { 106, 9.95, -0.42, -OUT }, { 104, 10.1, -4.32, -OUT }, { 95, 10.12, -1.08, -OUT }, { 107, 10.8, -5.6, 0 }, { 108, 10.8, -6.343, 0, 0.95 },
 	},
 	["0x071F190F26C024CC"] = { -- Moocher: beach camp -- vise-validate: model-hash
 		{ 56, 1.65, -1.2, 0 }, { 33, 1.65, -3.2, OUT }, { 29, 1.7, -2.3, OUT }, { 76, 1.35, 1.9, OUT, 1.75 },
@@ -151,13 +178,15 @@ local CAMPS = {
 		{ 18, 4.5, 3.4, 0 }, { 13, 4.5, 3.4, OUT }, { 9, 5.4, 2.9, { 4.5, 2.9 } }, { 9, 5.4, 3.9, { 4.5, 3.9 } }, { 9, 3.6, 2.9, { 4.5, 2.9 } }, { 9, 3.6, 3.9, { 4.5, 3.9 } },
 		{ 74, 4.45, 3.4, 0, 0.75 }, { 34, 4.5, 3.85, 0, 0.75 }, { 39, 4.6, 2.95, OUT, 0.75 },
 		{ 58, 4.4, -5.0, 0 }, { 11, 3.5, -5.0, math.pi }, { 11, 5.3, -5.0, math.pi }, { 15, 4.4, -4.3, 0 }, { 49, 1.62, 2.9, OUT }, { 50, 1.62, 3.5, OUT },
-		{ 51, 7.2, -4.5, 0.7 }, { 42, 5.9, 0.9, 0.9 }, { 44, 5.6, -2.7, 0.3 }, { 16, 8.6, -1.9, { 4.2, -1.4 } }, { 21, 2.6, 1.3, OUT }, { 60, 7.5, 3.6, OUT },
+		{ 51, 7.2, -4.5, 0.7 }, { 42, 5.9, 0.9, 0.9 }, { 44, 5.6, -2.7, 0.3 }, { 16, 8.6, -1.9, { 4.2, -1.4 } }, { 21, 2.6, 1.05, OUT }, { 60, 7.5, 3.6, OUT },
 		{ 85, 1.8, -4.8, 0 }, { 86, 1.6, -6.0, 0 }, { 63, 1.75, 0.7, OUT }, { 65, 1.8, 0.0, 0.4 },
 		{ 54, 7.5, 0.6, 0.4 }, { 52, 6.8, 0.3, 0.5 }, { 83, 6.8, 0.9, 0 }, { 53, 7.6, 1.6, 0 },
 		{ 75, 5.65, -1.55, 0 }, { 66, 5.65, -1.55, OUT, 0.45 }, { 75, 3.7, 0.5, 0 }, { 72, 3.7, 0.5, OUT, 0.45 },
 		{ 73, 5.0, 1.25, 0 }, { 84, 4.2, 1.35, 0.2 },
 		{ 87, 8.45, 2.60, 0 }, { 88, 9.05, 2.60, 0 }, { 90, 9.65, 2.60, 0 }, { 89, 8.50, 4.02, 0 }, { 89, 8.50, 4.50, 0 },
 		{ 67, 1.35, -1.9, OUT, 2.6 }, { 67, 1.35, -0.42, OUT, 2.6 }, { 67, 1.35, 1.06, OUT, 2.6 }, { 68, 1.35, -6.0, OUT, 2.6 },
+		 { 99, 10.1, 4, 0.6 }, { 100, 1.35, 3.4, OUT, 1.6 }, { 101, 1.35, -6.2, OUT, 1.6 },
+		{ 102, 8.8, -6.6, math.pi }, { 105, 7.68, -6.65, math.pi }, { 103, 7.12, -6.65, math.pi }, { 106, 10.58, -6.55, math.pi }, { 104, 6.68, -6.7, math.pi }, { 95, 9.92, -6.72, math.pi }, { 107, 10.4, -5, 0 }, { 108, 10.4, -5.743, 0, 0.95 },
 	},
 	["0x21D5061307A28EDC"] = { -- Journey: fishing camp -- vise-validate: model-hash
 		{ 24, 1.55, -3.15, -OUT }, { 28, 1.6, -1.62, OUT }, { 32, 1.7, 0.88, OUT }, { 76, 1.25, -1.9, OUT, 1.6 },
@@ -173,6 +202,8 @@ local CAMPS = {
 		{ 73, 2.4, 2.3, 0 }, { 84, 3.1, 2.3, 0.2 },
 		{ 87, 8.95, 2.20, 0 }, { 88, 9.55, 2.20, 0 }, { 90, 10.15, 2.20, 0 }, { 89, 9.00, 3.62, 0 }, { 89, 9.00, 4.10, 0 },
 		{ 67, 1.25, -2.6, OUT, 2.5 }, { 67, 1.25, -1.12, OUT, 2.5 }, { 67, 1.25, 0.36, OUT, 2.5 }, { 79, 1.25, -2.4, OUT, 2.1 }, { 79, 1.25, -0.38, OUT, 2.1 },
+		 { 99, 10.3, 4.1, 0.6 }, { 100, 1.25, 2.3, OUT, 1.6 }, { 101, 1.25, -3.4, OUT, 1.6 },
+		{ 102, 10, -4, OUT }, { 105, 9.95, -2.88, OUT }, { 103, 9.95, -2.32, OUT }, { 106, 10.05, -5.78, OUT }, { 104, 9.9, -1.88, OUT }, { 95, 9.88, -5.12, OUT }, { 107, 8.6, -1.6, 0 }, { 108, 8.6, -2.343, 0, 0.95 },
 	},
 	["0x2D3AD15FD56BCBC0"] = { -- Voyager, the caravan: family camp; its doors are at 0.9 to 1.6 and at -3.2 to -2.5 -- vise-validate: model-hash
 		{ 56, 1.6, 0.1, 0 }, { 30, 1.6, -1.0, OUT }, { 31, 1.6, -1.8, OUT }, { 76, 1.25, -1.3, OUT, 1.75 },
@@ -187,6 +218,8 @@ local CAMPS = {
 		{ 73, 6.3, 2.3, 0 }, { 84, 6.3, -2.0, 0.2 },
 		{ 87, 9.25, 2.60, 0 }, { 88, 9.85, 2.60, 0 }, { 90, 10.45, 2.60, 0 }, { 89, 9.30, 4.02, 0 }, { 89, 9.30, 4.50, 0 },
 		{ 67, 1.25, -0.9, OUT, 2.6 }, { 67, 1.25, 0.58, OUT, 2.6 }, { 79, 1.25, -2.2, OUT, 2.4 }, { 79, 1.25, -0.18, OUT, 2.4 },
+		 { 99, 10.6, 4.6, 0.6 }, { 100, 1.25, 3.3, OUT, 1.6 }, { 101, 1.25, -4.5, OUT, 1.6 },
+		{ 102, 9.2, 0, math.pi }, { 105, 8.08, -0.05, math.pi }, { 106, 10.98, 0.05, math.pi }, { 107, 5.4, -6.6, 0 }, { 108, 5.4, -7.343, 0, 0.95 },
 	},
 }
 return { FURN = FURN, CAMPS = CAMPS, EXT = EXT }
