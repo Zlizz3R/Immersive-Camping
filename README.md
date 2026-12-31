@@ -69,6 +69,8 @@ There are no hotkeys to learn. Everything uses the game's own buttons and follow
 
 You need **GTA VI 1.0.2.1**, **[VISE](https://github.com/letilav0/VISE) 0.9.0 or newer** (tested with 1.2.0) and a launcher that runs it. This version was tested with **Tequila** 1.0.0 (ViceLauncher, Classic engine), the first one also with **VODKA** 0.9.1. The download is about 170 MB, nearly all of it voices.
 
+**On Linux with PengVIn** it is a mod of its own: see [PengVIn](#pengvin).
+
 **The first camp:** find a camper, or buy one from the dealer in the phone app (second page of the home screen) or at Paradise RV Park. Park it, walk to its back and choose *Set up camp*.
 
 **Remove it:** delete `scripts\immersive_camping.luau`, `scripts\camp_life_voices`, everything in `scripts\lib` that begins with `camp_life`, `plugins\besitz.asi`, `plugins\immersive-camping-update.asi` and the folder `immersive-camping-update`. Your saves still load, the game ignores what the mod kept in them.
@@ -82,6 +84,22 @@ From version 1.0.1 on the mod updates itself, if you want it to. Open the campin
 - You don't want it? Delete `plugins\immersive-camping-update.asi`. Everything else works as before.
 
 Coming from 1.0.0? Install this version once by hand, as above.
+
+## PengVIn
+
+There is a version for PengVIn, the native Linux build, made from the same files: `Immersive-Camping-<version>-PengVIn.zip`.
+
+1. You need VISE from [PengVIn's community mods](https://git.gtahub.st/pengvin-community/pengvin-community-mods) (tested with 1.2.2-pengvin.3).
+2. Close the game and unpack the zip into `~/.local/share/PengVIn/mods`, so that there is a folder `immersive-camping` in it.
+3. Switch *Immersive Camping* on in the list of mods and start the game.
+
+It has settings, in the pause menu under PengVIn > Mods > Immersive Camping: the workshop, visitors and who of them comes, how often, voices and their volume. *Dynamic* shows only the settings that apply right now, *Compatible* puts all of them on PengVIn's own page.
+
+With the workshop switched off you can't order it and its tools are not in your camps. What is fitted to a camper stays on it, and a workshop you bought is still yours when you switch it on again.
+
+To update, replace the folder with the one from the new zip. The page in the catalog that installs updates is only in the Windows version.
+
+What is in it and how to build it yourself: [pengvin/README.md](pengvin/README.md).
 
 ## Good to know
 

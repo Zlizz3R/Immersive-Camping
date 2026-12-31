@@ -1,0 +1,8 @@
+name = "Immersive Camping"
+version = "0.0.0" # package.sh takes the version of the scripts
+author = "Zlizz3R"
+description = "Walk into the campers, sleep in them, change your clothes, and put up a camp beside them that you furnish yourself."
+library = "libimmersive_camping.so"
+abi = "1.6"
+requires = ["vise"]
+enabled = false

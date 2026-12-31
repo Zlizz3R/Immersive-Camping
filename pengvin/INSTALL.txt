@@ -1,0 +1,11 @@
+Immersive Camping for PengVIn
+
+You need VISE from PengVIn's community mods (tested with 1.2.2-pengvin.3).
+
+1. Close the game.
+2. Put the folder "immersive-camping" into ~/.local/share/PengVIn/mods
+3. Switch "Immersive Camping" on in PengVIn's list of mods and start the game.
+
+Settings: pause menu > PengVIn > Mods > Immersive Camping.
+Update: replace the whole folder with the one from the new zip. Your camps stay.
+Do not run it together with Working Campers or Sleeping Around - RV Camper.
