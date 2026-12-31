@@ -412,6 +412,8 @@ return function(api: any, Draw: any, hints: any, Input: any): any
 			local px = x + (if left then 8 else 768)
 			local on = s == n
 			-- both pages always have their button, not only the one that is chosen; and without the picture of it a plain one
+			if on then Draw.frame(px, y + 8, 760, 944, 5, { 245, 181, 46, 1 }) end
+			if q.hidden then continue end -- not to be had: only its picture and a line that says so
 			if q.owned then
 				if not kram(if q.good then "schalter_an" else "schalter_aus", px + 44, y + 796) then
 					Draw.round_rect(px + 44, y + 800, 112, 56, 28, if q.good then { 47, 122, 77, 1 } else { 150, 154, 160, 1 })
@@ -421,7 +423,6 @@ return function(api: any, Draw: any, hints: any, Input: any): any
 			if not kram(if on then "knopf_an" elseif q.owned then "knopf_aus" else "knopf", px + 204, y + 788, 270, 87) then -- no wider, or it lies on the list beside it
 				Draw.round_rect(px + 204, y + 796, 270, 66, 14, if on then { 226, 106, 40, 1 } elseif q.owned then { 120, 126, 134, 1 } else { 31, 109, 99, 1 })
 			end
-			if on then Draw.frame(px, y + 8, 760, 944, 5, { 245, 181, 46, 1 }) end
 		end
 		if n < 1 then
 			local q = v.pages[v.i]
@@ -438,7 +439,9 @@ return function(api: any, Draw: any, hints: any, Input: any): any
 				if not q then continue end
 				local _, left = where(s)
 				local px = if left then 8 else 768
-				if q.owned then
+				if q.hidden then
+					p:write(plain(q.tag), px + 48, 814, "bold", PALE)
+				elseif q.owned then
 					p:write(plain(if q.good then "Steht im Camp" else "Eingepackt"), px + 48, 770, "small", if q.good then { 47, 122, 77 } else PALE)
 					p:write(plain(q.button), px + 339, 814, "bold", WHITE, { align = "center" })
 				else
@@ -460,6 +463,7 @@ return function(api: any, Draw: any, hints: any, Input: any): any
 				local q = v.pages[s + front]
 				if not q then continue end
 				local px = x + (if select(2, where(s)) then 8 else 768)
+				if q.hidden then api.window.words(plain(q.tag), px + 48, y + 814, 17, { 104, 112, 122, 1 }, "bold") continue end
 				api.window.words(plain(q.button), px + 339, y + 814, 17, { 255, 255, 255, 1 }, "bold", "center")
 				if q.owned then api.window.words(plain(if q.good then "Steht im Camp" else "Eingepackt"), px + 48, y + 770, 13, if q.good then { 47, 122, 77, 1 } else { 104, 112, 122, 1 }, "bold")
 				else api.window.words(q.tag, px + 118, y + 802, 17, { 34, 32, 28, 1 }, "bold", "center") end

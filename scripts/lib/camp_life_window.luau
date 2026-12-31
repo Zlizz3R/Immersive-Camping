@@ -144,7 +144,7 @@ return function(api: any): any
 			local part, n = {}, 0
 			local body = tr(p[2])
 			local function done(last: boolean)
-				table.insert(list, { head = p[1], text = table.concat(part, "\n\n"), button = if last then p[3] else nil, fn = if last then p[4] else nil, tag = p.tag, good = p.good, picture = p.picture, owned = p.owned, sketch = if #list > 0 and list[#list].from == p then nil else p.sketch, stamp = if last then p.stamp else nil, art = p.art, title = p.title, from = p })
+				table.insert(list, { head = p[1], text = table.concat(part, "\n\n"), button = if last then p[3] else nil, fn = if last then p[4] else nil, tag = p.tag, good = p.good, picture = p.picture, owned = p.owned, hidden = p.hidden, sketch = if #list > 0 and list[#list].from == p then nil else p.sketch, stamp = if last then p.stamp else nil, art = p.art, title = p.title, from = p })
 				part, n = {}, 0
 			end
 			for _, one in string.split(body, "\n\n") do

@@ -21,6 +21,7 @@ local EN: { [string]: string } = {
 	["Einschalten"] = "Switch on",
 	["Ausschalten"] = "Switch off",
 	["Ausgeschaltet"] = "Switched off",
+	["In den Einstellungen ausgeschaltet"] = "Switched off in the settings",
 	["Gekauft und an"] = "Bought and on",
 	["Gilt für alle deine Camper."] = "Applies to all your campers.",
 	["Bestellen"] = "Order",

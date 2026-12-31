@@ -9,6 +9,7 @@ local Pack = require("camp_life_pack")
 local Furniture = require("camp_life_furniture")
 local FURN, CAMPS, EXT = Furniture.FURN, Furniture.CAMPS, Furniture.EXT
 local Setups = require("camp_life_setups")
+local Options = require("camp_life_options")
 local NAMES = { "Strand", "Wald", "See", "Berge", "Party", "Angeln", "Kurzer Halt", "Winter" }
 
 local tr = require("camp_life_text")
@@ -91,7 +92,7 @@ return function(api: any): any
 		local names, seen = {}, {}
 		for _, e in list do
 			local ext = (FURN[e[1]] :: any).ext
-			if ext and not seen[ext] and not api.owned(e[1]) then seen[ext] = true table.insert(names, tr(EXT[ext].name)) end
+			if ext and not seen[ext] and not Options.hides(ext) and not api.owned(e[1]) then seen[ext] = true table.insert(names, tr(EXT[ext].name)) end
 		end
 		if #names > 0 then api.tell(string.format(tr("Dafür fehlt dir noch aus dem Campingkatalog: %s."), table.concat(names, ", ")), 9) end
 	end
@@ -130,7 +131,7 @@ return function(api: any): any
 			local lack, count, seen = {}, 0, {}
 			for _, e in list do
 				local ext = (FURN[e[1]] :: any).ext
-				if api.owned(e[1]) then count += 1 elseif ext and not seen[ext] then seen[ext] = true table.insert(lack, tr(EXT[ext].name)) end
+				if api.owned(e[1]) then count += 1 elseif ext and not seen[ext] and not Options.hides(ext) then seen[ext] = true table.insert(lack, tr(EXT[ext].name)) end
 			end
 			local at = if key then PICTURES[key] else nil
 			table.insert(items, { name = name, words = text, count = count, missing = lack, now = now == use_name, tag = if now == use_name then (if standing then "Steht" else "Zuletzt") else nil,
