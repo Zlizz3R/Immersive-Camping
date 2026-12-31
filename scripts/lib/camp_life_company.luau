@@ -83,6 +83,7 @@ local ONLY_WATCH = { { "crm_deer_whitetailed_f_00", "Ein Reh" }, { "crm_deer_whi
 local CAMPERS = { "a_m_x_aa_camperrvpark_casual_mixed_mid_00", "a_f_x_aa_camperrvpark_casual_mixed_mid_00",
 	"a_m_x_aa_hiker_casual_mixed_mid_00", "a_f_x_aa_hiker_casual_mixed_mid_00", "a_m_x_aa_ruralhippie_casual_mixed_low_00" }
 local tr = require("camp_life_text")
+local Options = require("camp_life_options").now
 local has_coats, COATS = pcall(require, "camp_life_coats") -- the coats of dogs and cats, with their photos
 if not has_coats then COATS = {} end
 -- The game has only two kinds of cats, but many looks: in the shelters each look is a kind of its own. { kind, name, its coats }
@@ -797,7 +798,10 @@ return function(api: any): any
 		end, kind, v.pet, v.coat)
 		return true
 	end
-	local function choose_kind(): string
+	-- What the player does without in the settings does not come.
+	local KIND = { animal = "animals", stray = "animals", camper = "campers", ranger = "rangers", cop = "rangers", passer = "passers" }
+	local function welcome(kind: string): boolean return Options.visitors and (Options :: any)[KIND[kind]] ~= false end
+	local function choose_kind(): string?
 		local hour = api.hour()
 		local night = hour >= 21 or hour < 6
 		local w = if night then { animal = 55, stray = 25, ranger = 10, camper = 10 } else { animal = 12, stray = 25, ranger = 0, camper = 45 }
@@ -812,6 +816,8 @@ return function(api: any): any
 			if api.wild() then w.ranger, w.camper = 0, 0 end -- on a camp site in town they come as well
 			w.passer, w.cop = api.city.weights(night, api.wild(), vise.storage.get("no_visits") == true, ranger_done)
 		end
+		for k in KIND do if not welcome(k) then w[k] = 0 end end
+		if w.animal + w.stray + w.ranger + w.camper + w.passer + w.cop <= 0 then return nil end
 		local r = math.random() * (w.animal + w.stray + w.ranger + w.camper + w.passer + w.cop)
 		for _, k in { "animal", "stray", "ranger", "camper", "passer", "cop" } do
 			r -= w[k]
@@ -868,10 +874,12 @@ return function(api: any): any
 		local quiet = api.on_mission() or api.wanted()
 		if not visit then
 			if quiet or api.busy() or dist(px, py, pz, c.x, c.y, c.z) > 25 then return end
-			wait -= dt
+			wait -= dt * Options.often
+			if sent and not welcome(sent.kind) then sent = nil end
 			if sent then wait = math.min(wait, 20) end
 			if wait <= 0 then
 				local kind = if sent then sent.kind else choose_kind()
+				if not kind then wait = 30 return end -- nobody who may
 				local comes = M.start(kind)
 				wait = if comes then 30 else 2
 				if sent then

@@ -2,6 +2,7 @@
 local has_cuts, CUTS = pcall(require :: any, "camp_life_guests_cuts") -- long recordings are in parts, see there
 if not has_cuts then CUTS = {} end
 local tr = require("camp_life_text")
+local Options = require("camp_life_options").now
 local has_seconds, SECONDS = pcall(require, "camp_life_guests_seconds") -- how long each sound of a guest takes; a sound that is not in it does not exist
 if not has_seconds or type(SECONDS) ~= "table" then SECONDS = nil end
 local MORE = { function() return require("camp_life_guests_seconds_2") end, function() return require("camp_life_guests_seconds_3") end, function() return require("camp_life_guests_seconds_4") end }
@@ -67,7 +68,7 @@ return function(api: any): any
 	function M.show(e: any, s: number?)
 		if not e then pcall(vise.subtitle.clear) return end
 		local parts = pieces(e.words)
-		if e.mute or M.subtitles() then pcall(vise.subtitle.show, parts[#parts], math.floor((s or 5) * 1000)) end
+		if e.mute or not Options.voices or M.subtitles() then pcall(vise.subtitle.show, parts[#parts], math.floor((s or 5) * 1000)) end
 	end
 	local function ears()
 		local ok, x, y, z = pcall(api.N, "CAMERA::GET_FINAL_RENDERED_CAM_COORD", "->v3")
@@ -81,14 +82,14 @@ return function(api: any): any
 	end
 	local function sound(h: string, name: string): number?
 		local x, y, z = api.pos(h)
-		local ok, got = pcall(vise.audio.play_at, DIR .. name .. ".opus", x, y, z + 0.65, { near = 3, far = 35, volume = 1.4 })
+		local ok, got = pcall(vise.audio.play_at, DIR .. name .. ".opus", x, y, z + 0.65, { near = 3, far = 35, volume = 1.4 * Options.volume })
 		return if ok and type(got) == "number" then got else nil
 	end
 	local function start(n: any)
 		local e = n.list[n.i]
 		ears()
 		local id = nil
-		if not e.mute then
+		if not e.mute and Options.voices then
 			local got = sound(e.h, e.name)
 			if got then id, silent = got, 0
 			else

@@ -1,0 +1,58 @@
+# The version for PengVIn (pengvin/), made from the same files. When a release is published, this builds it from the release's tag and
+# adds the zip and its checksum to it, also to a release made by hand. Nothing else of the release is touched.
+# A release that release.yml makes by itself starts no other workflow (GitHub's rule): run this one by hand then, with its tag.
+# Without a tag it only builds, as it does for pull requests: the zip is then at the bottom of the run's page.
+name: PengVIn
+on:
+  release:
+    types: [published]
+  pull_request:
+    paths: ['pengvin/**', 'plugin/besitz.cpp', 'plugin/port.h', 'scripts/**.luau', '.github/workflows/pengvin.yml']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release to add it to, for example v1.1.0 (empty: only build)'
+        required: false
+permissions:
+  contents: read
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container: rust:1.100.1-bookworm # an older system on purpose: what is built on it also loads on newer ones
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ env.TAG && format('refs/tags/{0}', env.TAG) || github.ref }}
+          persist-credentials: false
+      - run: apt-get update && apt-get install -y --no-install-recommends zip
+      - run: cargo test --release --locked
+        working-directory: pengvin
+      - run: pengvin/package.sh out
+      - name: The version is the release's
+        if: env.TAG
+        run: test -f "out/Immersive-Camping-${TAG#v}-PengVIn.zip" || { ls out; echo "the scripts do not say version ${TAG#v}"; exit 1; }
+        shell: bash
+      - run: cd out && for z in *.zip; do sha256sum "$z" > "$z.sha256"; done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PengVIn
+          path: |
+            out/*.zip
+            out/*.sha256
+          compression-level: 0
+          if-no-files-found: error
+  release:
+    if: github.event_name != 'pull_request' && (github.event.release.tag_name || inputs.tag)
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: PengVIn
+      - run: gh release upload "$TAG" ./*.zip ./*.sha256 --clobber --repo "$GITHUB_REPOSITORY"
+        env:
+          GH_TOKEN: ${{ github.token }}

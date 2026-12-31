@@ -167,7 +167,7 @@ local LAST_RVS, LAST_VANS = { "rv", "rv2", "rv3", "rv4", "rv5", "rv6", "rv7", "r
 local RVS_KEPT = 3 -- all eight with Persistence Grand Theft, which leaves campers to this mod
 local function is_van(name: string): boolean return string.find(name, "van", 1, true) ~= nil end
 local function is_own(name: string): boolean return string.sub(name, 1, 3) == "own" end
-local company_api: any = { late = {}, clips = require("camp_life_clips"), version = "1.1.0" } -- what the other modules get
+local company_api: any = { late = {}, clips = require("camp_life_clips"), options = require("camp_life_options"), version = "1.1.0" } -- what the other modules get
 local gen: number? = nil
 local function empty_slot(): any return { model = "", x = 0, y = 0, z = 0, h = 0, trailer = "", lost = 0, camp = 0, used = 0 } end
 local function fresh(): any
@@ -657,7 +657,7 @@ local function ext_of(f: number): number?
 end
 local function owned(f: number): boolean
 	local d: any, ext = FURN[f], ext_of(f)
-	return not d.gone and (ext == nil or st.ext[ext] == true and not st.off[ext]) and (d.places == nil or Places.count() >= d.places)
+	return not d.gone and (ext == nil or st.ext[ext] == true and not st.off[ext] and not company_api.options.hides(ext)) and (d.places == nil or Places.count() >= d.places)
 end
 company_api.has_mat = function(list: { any }, key: any): boolean -- one is enough, wherever you have it from
 	for _, e in list do if e[key] == MAT then return true end end
@@ -912,7 +912,7 @@ end
 
 -- rows: { words, what it does, true when it can't be chosen }. title: what stands above them; else what you chose to get here.
 local function show(rows: { any }, title: string?, note: string?, look: string?, about: any?) Window.list(rows, title, note, look, about) end
--- The camp as it stands, for saving; nil while it is still being built. What is switched off keeps its place.
+-- The camp as it stands, for saving; nil while it is still being built. What is switched off keeps its place, here or in the settings.
 local function layout_now(): any
 	local c = camp
 	if not c or c.list[c.i] then return nil end
@@ -923,7 +923,7 @@ local function layout_now(): any
 	end
 	for _, e in Templates.now(c.model) or st.layouts[c.model] or CAMPS[c.model] do
 		local ext = ext_of(e[1])
-		if ext and st.ext[ext] and st.off[ext] and #list < ITEM_MAX then table.insert(list, { e[1], e[2], e[3], turn_of(e), e[5] or 0 }) end
+		if ext and st.ext[ext] and (st.off[ext] or company_api.options.hides(ext)) and #list < ITEM_MAX then table.insert(list, { e[1], e[2], e[3], turn_of(e), e[5] or 0 }) end
 	end
 	return list
 end
@@ -1035,6 +1035,15 @@ local function switch(i: number)
 	log(EXT[i].name .. (if st.off[i] then " switched off" else " switched on"))
 	if st.off[i] then put_off(i) else bring(i) end
 end
+-- Switched in the settings while a camp stands: its things go or come like in the catalogue, once no window is open.
+company_api.follow_options = function()
+	local on = company_api.options.now.workshop
+	if company_api.workshop_was == nil then company_api.workshop_was = on end
+	if on == company_api.workshop_was or Window.is_open() then return end
+	company_api.workshop_was = on
+	log("workshop " .. (if on then "on" else "off") .. " in the settings")
+	for i in EXT do if i == 15 and st.ext[i] and not st.off[i] then if on then bring(i) else put_off(i) end end end
+end
 local function buy_ext(i: number)
 	local e = { name = EXT[i].name, price = price_of(EXT[i]) }
 	if st.ext[i] then return end
@@ -1067,7 +1076,8 @@ local function catalog(first: number?)
 			for _, f in company_api.things_of(i) do if not seen[FURN[f][2]] and not (FURN[f] :: any).gone then seen[FURN[f][2]] = true table.insert(names, tr(FURN[f][2])) end end
 			local has, head = tr("Dabei: ") .. table.concat(names, ", ") .. "." .. (if (e :: any).note then "\n\n" .. tr((e :: any).note) else ""), company_api.upper(tr(e.name))
 			local page = #list + 1
-			if st.ext[i] then
+			if company_api.options.hides(i) then table.insert(list, { head, has, tag = "In den Einstellungen ausgeschaltet", hidden = true } :: any)
+			elseif st.ext[i] then
 				local off = st.off[i] == true
 				table.insert(list, { head, has, if off then "Aufstellen" else "Einpacken", function() Window.pages.sound("schalter") switch(i) catalog(page) end,
 					tag = if off then "Ausgeschaltet" else "Gekauft und an", good = not off, owned = true } :: any)
@@ -1807,7 +1817,7 @@ local function camper_menu(v: string)
 		local tow = company_api.tow
 		if tow.on(here_slot) then table.insert(rows, { "Wohnanhänger abkuppeln", function() tow.stop("menu") tell("Wohnanhänger abgekuppelt.") end })
 		elseif tow.near(here_slot) then table.insert(rows, { "Wohnanhänger ankuppeln", function() local van = tow.near(here_slot) if van then tow.start(here_slot, van) end end })
-		elseif tow.lacks(here_slot) then table.insert(rows, { "Zum Ankuppeln fehlt die Anhängerkupplung (Camp-Werkstatt)", function() end, true }) end
+		elseif tow.lacks(here_slot) and company_api.options.now.workshop then table.insert(rows, { "Zum Ankuppeln fehlt die Anhängerkupplung (Camp-Werkstatt)", function() end, true }) end
 	end
 	if not bed_known(model_of(v)) then table.insert(rows, { "Schlafen", function() sleep(nil, nil) end }) end
 	local m = company_api.garage.model(model)
@@ -2629,6 +2639,7 @@ vise.on_tick(function(dt: number)
 		safe("Sport.tick", Sport.tick, slow)
 		safe("Gear.tick", Gear.tick)
 		safe("look_around", look_around)
+		safe("options", company_api.follow_options)
 		slow = 0
 		watch_clock(here() ~= nil)
 		mark("dealer", gen ~= nil, DEALER.x, DEALER.y, DEALER.z, "Camper-Händler", true)

@@ -2,3 +2,6 @@
 *.lib
 *.exp
 *.asi
+
+/pengvin/target/
+/pengvin/dist/
