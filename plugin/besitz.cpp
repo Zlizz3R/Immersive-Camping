@@ -18,10 +18,12 @@
 // record with the game's own heading, and a script can't make one.
 // For version 1.0.2.1 only.
 #include <vise.hpp>
+#ifdef _WIN32
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
 #include <windows.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -32,6 +34,8 @@
 #include <iterator>
 #include <string>
 #include <string_view>
+
+#include "port.h"
 
 namespace {
 constexpr std::uint64_t kClaim = 0x01852BB0;     // the work behind SET_ENTITY_AS_MISSION_ENTITY: (handle, a, from others too, script)
@@ -44,9 +48,9 @@ constexpr std::uint32_t kStreet = 5, kMission = 7;
 
 vise::Host g_host(nullptr);
 std::uint64_t g_base = 0;
-using Claim = void(std::uint64_t*, std::uint32_t, std::uint32_t, void*);
-using Entity = std::uint8_t*(std::uint64_t*);
-using Extension = void*(std::uint8_t*, std::uint32_t);
+using Claim = void GAME_CALL(std::uint64_t*, std::uint32_t, std::uint32_t, void*);
+using Entity = std::uint8_t* GAME_CALL(std::uint64_t*);
+using Extension = void* GAME_CALL(std::uint8_t*, std::uint32_t);
 Claim* g_claim = nullptr;
 vise_handle_t g_hook{};
 unsigned g_n = 0;
@@ -70,7 +74,7 @@ bool close_gap(std::uint64_t* handle, std::uint32_t a, std::uint32_t grab, void*
         return false;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
-void on_claim(std::uint64_t* handle, std::uint32_t a, std::uint32_t grab, void* script)
+void GAME_CALL on_claim(std::uint64_t* handle, std::uint32_t a, std::uint32_t grab, void* script)
 {
     std::uint64_t h[2] = {handle ? handle[0] : 0, handle ? handle[1] : 0};
     g_claim(handle, a, grab, script);
@@ -80,17 +84,8 @@ void on_claim(std::uint64_t* handle, std::uint32_t a, std::uint32_t grab, void* 
 
 // ---- typing ---------------------------------------------------------------------------------------------------------------
 
-using Block = void(std::uint32_t);
-constexpr std::uint32_t kKeyboard = 1;
 ULONGLONG g_typing = 0; // when a script last said so; everything here runs on the scripts' thread
-void hold_back()
-{
-    static Block* block = nullptr;
-    if (!block)
-        if (const HMODULE m = GetModuleHandleW(L"ViceHook.dll")) block = reinterpret_cast<Block*>(GetProcAddress(m, "blockGameInput"));
-    if (block) block(kKeyboard);
-}
-void VISE_CALL on_typing(void*, vise_str_view_t, vise_str_view_t) { g_typing = GetTickCount64(); hold_back(); }
+void VISE_CALL on_typing(void*, vise_str_view_t, vise_str_view_t) { g_typing = GetTickCount64(); hold_keyboard(); }
 
 // ---- scenes ---------------------------------------------------------------------------------------------------------------
 // "camp_life:scene" { q = "<what> <place 0-7> <cells in hex>" } is answered at once by "camp_life:scene_says" { r = "<cell> <cell>" },
@@ -108,13 +103,14 @@ constexpr Way kWays[] = {
 };
 std::uint64_t g_scene[8][4]{}; // what the game's own object holds: its kind, its functions, the scene's number
 
-bool call(std::uint64_t at, Ctx* c) { __try { reinterpret_cast<void (*)(Ctx*)>(g_base + at)(c); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
+using AnyCommand = void GAME_CALL(Ctx*);
+bool call(std::uint64_t at, Ctx* c) { __try { reinterpret_cast<AnyCommand*>(g_base + at)(c); return true; } __except (EXCEPTION_EXECUTE_HANDLER) { return false; } }
 // The game clears away an object no script holds, and the scene with it. So its number is kept here and taken off the object.
 bool hold(std::uint64_t object, std::uint64_t* to)
 {
     __try {
         auto* const o = reinterpret_cast<std::uint64_t*>(object);
-        if (!o || !o[2]) return false;
+        if (!o || !readable(o, 24) || !o[2]) return false;
         to[0] = o[0]; to[1] = o[1]; to[2] = o[2];
         o[2] = 0;
         return true;
@@ -164,7 +160,7 @@ void VISE_CALL on_subtitles(void*, vise_str_view_t, vise_str_view_t)
     int on = -1;
     __try {
         const auto* const f = reinterpret_cast<const unsigned char*>(g_base + kSubtitles);
-        if (std::memcmp(f, kSubtitlesStart, sizeof kSubtitlesStart) == 0) on = reinterpret_cast<bool (*)()>(g_base + kSubtitles)() ? 1 : 0;
+        if (std::memcmp(f, kSubtitlesStart, sizeof kSubtitlesStart) == 0) on = reinterpret_cast<bool (GAME_CALL*)()>(g_base + kSubtitles)() ? 1 : 0;
     } __except (EXCEPTION_EXECUTE_HANDLER) { on = -1; }
     if (on >= 0) (void)g_host.emit_event("camp_life:subtitles_say", on ? "{\"on\":1}" : "{\"on\":0}");
 }
@@ -184,7 +180,8 @@ void VISE_CALL on_list(void*, vise_str_view_t, vise_str_view_t)
     __try {
         if (std::memcmp(reinterpret_cast<const void*>(g_base + kListGet), kListGetIs, sizeof kListGetIs) == 0
             && std::memcmp(reinterpret_cast<const void*>(g_base + kListMark), kListMarkIs, sizeof kListMarkIs) == 0) {
-            const auto* const menu = *reinterpret_cast<const std::uint8_t* const*>(g_base + kList);
+            const auto* menu = *reinterpret_cast<const std::uint8_t* const*>(g_base + kList);
+            if (menu && !readable(menu, kListRows + 4)) menu = nullptr;
             const int at = menu ? *reinterpret_cast<const std::int32_t*>(menu + kListRow) - 2 : -1;
             const int rows = menu ? *reinterpret_cast<const std::int32_t*>(menu + kListRows) - 4 : 0;
             row = at >= 0 && at < rows ? at + 1 : 0;
@@ -207,10 +204,11 @@ constexpr std::uint64_t kRun = 0x03DE1F10;                          // runs a fu
 constexpr std::uint64_t kScope = 0x00644B10, kUnscope = 0x00644920;  // around it, as the game does when it calls a script itself
 constexpr std::uint64_t kServiceKind = 0xEDF78, kServiceHash = 0x3EDA3A7ABD0045D0;
 constexpr std::uint64_t kHolder = 0x5540, kInHolder = 0x88;
+constexpr std::uint64_t kCode = 0xE8; // where a program has its code
 constexpr std::uint32_t kPrepare = 0x65CCB5, kOpen = 0x167C57, kRelease = 0x167CD6;
 struct Place { std::uint32_t at; std::uint32_t pad; std::uint64_t program; };
 
-using Run = std::uint64_t(std::uint64_t, Place*, std::uint32_t, std::uint64_t*, std::uint64_t*, std::uint32_t);
+using Run = std::uint64_t GAME_CALL(std::uint64_t, Place*, std::uint32_t, std::uint64_t*, std::uint64_t*, std::uint32_t);
 Run* g_run = nullptr; // the game's own, past our look at it
 vise_handle_t g_run_hook{};
 struct Job { char what[12]; std::uint64_t in[6]; int n; };
@@ -218,24 +216,29 @@ Job g_job{};
 std::atomic<int> g_asked{0}; // 1: there is something to do
 
 template <class T> T& cell(std::uint64_t a) { return *reinterpret_cast<T*>(a); }
+bool there(std::uint64_t a, std::size_t n) { return readable(reinterpret_cast<const void*>(a), n); }
 // The program with the service, and the service; false when this is not the story script or anything is not as expected.
 bool find_service(std::uint64_t vm, std::uint64_t& program, std::uint64_t& service)
 {
     __try {
+        if (!there(vm, 0x64)) return false;
         const std::uint64_t own = cell<std::uint64_t>(vm + 0x20);
-        if (!own || cell<std::uint32_t>(own + 0x10) != kStory || cell<std::uint32_t>(vm + 0x60) != 0) return false; // not in the middle of something
+        if (!own || !there(own, 0x150) || cell<std::uint32_t>(own + 0x10) != kStory || cell<std::uint32_t>(vm + 0x60) != 0) return false; // not in the middle of something
         const std::uint64_t parts = cell<std::uint64_t>(own + 0x148), statics = cell<std::uint64_t>(vm + 0x18);
         const std::uint32_t n = cell<std::uint32_t>(own + 0x144);
         for (std::uint32_t i = 0; i < n && i < 64; ++i) {
             const std::uint64_t e = parts + 24ull * i;
+            if (!there(e, 24)) return false;
             if (cell<std::uint32_t>(e + 8) != kLibrary) continue;
             program = cell<std::uint64_t>(e);
+            if (!there(program, kCode + 8)) return false;
             const std::uint64_t kind = cell<std::uint64_t>(program + 0x30) + kServiceKind;
             service = 0;
-            if (cell<std::uint32_t>(program + 0x10) != kLibrary || cell<std::uint64_t>(kind + 0x10) != kServiceHash) return true;
-            const std::uint64_t holder = cell<std::uint64_t>(statics + cell<std::uint32_t>(e + 12) + kHolder);
-            const std::uint64_t s = holder ? cell<std::uint64_t>(holder + kInHolder) : 0;
-            if (s && cell<std::uint64_t>(s) == kind) service = s;
+            if (!there(kind, 0x18) || cell<std::uint32_t>(program + 0x10) != kLibrary || cell<std::uint64_t>(kind + 0x10) != kServiceHash) return true;
+            const std::uint64_t held = statics + cell<std::uint32_t>(e + 12) + kHolder;
+            const std::uint64_t holder = there(held, 8) ? cell<std::uint64_t>(held) : 0;
+            const std::uint64_t s = holder && there(holder + kInHolder, 8) ? cell<std::uint64_t>(holder + kInHolder) : 0;
+            if (s && there(s, 8) && cell<std::uint64_t>(s) == kind) service = s;
             return true;
         }
         return false;
@@ -247,18 +250,17 @@ bool run_script(std::uint64_t vm, std::uint64_t program, std::uint32_t at, std::
         Place where{at, 0, program};
         std::uint64_t scope[8]{};
         const std::uint8_t was = cell<std::uint8_t>(vm + 0x10);
-        reinterpret_cast<void (*)(void*, std::uint32_t)>(g_base + kScope)(scope, 2);
+        reinterpret_cast<void (GAME_CALL*)(void*, std::uint32_t)>(g_base + kScope)(scope, 2);
         cell<std::uint8_t>(vm + 0x10) = 1;
         g_run(vm, &where, n, cells, answer, 1);
         cell<std::uint8_t>(vm + 0x10) = was;
-        reinterpret_cast<void (*)(void*)>(g_base + kUnscope)(scope);
+        reinterpret_cast<void (GAME_CALL*)(void*)>(g_base + kUnscope)(scope);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 // The menu first puts together the list of all clothes, 400 small steps a frame, and that takes three seconds. In a house the game
 // begins with it long before; here there is no before. So while ours opens it may take twenty times as many, then it is as it was.
 constexpr std::uint32_t kSteps = 0x006B1BE7;                               // in the library: "if (++steps > 400) wait for the next frame"
-constexpr std::uint64_t kCode = 0xE8;                                      // where a program has its code
 constexpr unsigned char kFew[6] = {0xF6, 0xC2, 0x55, 0xF1, 0xA7, 0xB6};    // the number 400, as the scripts write it
 constexpr unsigned char kMany[6] = {0xF6, 0xC2, 0xC5, 0xAF, 0xA7, 0xB6};   // 8000
 constexpr ULONGLONG kHurry = 5000;
@@ -268,12 +270,8 @@ bool set_steps(std::uint64_t at, const unsigned char (&was)[6], const unsigned c
 {
     __try {
         void* const p = reinterpret_cast<void*>(at);
-        if (std::memcmp(p, was, sizeof was) != 0) return false;
-        DWORD old = 0;
-        if (!VirtualProtect(p, sizeof now, PAGE_READWRITE, &old)) return false;
-        std::memcpy(p, now, sizeof now);
-        VirtualProtect(p, sizeof now, old, &old);
-        return true;
+        if (!readable(p, sizeof was) || std::memcmp(p, was, sizeof was) != 0) return false;
+        return write_over(p, now, sizeof now);
     } __except (EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 void hurry(std::uint64_t program)
@@ -308,7 +306,7 @@ void do_job(std::uint64_t vm)
     else std::snprintf(out, sizeof out, "{\"q\":\"%s\",\"r\":\"no\"}", j.what);
     (void)g_host.emit_event("camp_life:wardrobe_says", out, VISE_EVENT_EMIT_DEFERRED);
 }
-std::uint64_t on_run(std::uint64_t vm, Place* where, std::uint32_t n, std::uint64_t* cells, std::uint64_t* answer, std::uint32_t m)
+std::uint64_t GAME_CALL on_run(std::uint64_t vm, Place* where, std::uint32_t n, std::uint64_t* cells, std::uint64_t* answer, std::uint32_t m)
 {
     const std::uint64_t r = g_run(vm, where, n, cells, answer, m);
     if (g_asked.load(std::memory_order_relaxed)) do_job(vm);
@@ -332,7 +330,7 @@ void VISE_CALL on_wardrobe(void*, vise_str_view_t, vise_str_view_t payload)
 
 void VISE_CALL on_tick(void*, double)
 {
-    if (g_typing && GetTickCount64() - g_typing < 250) hold_back();
+    if (g_typing && GetTickCount64() - g_typing < 250) hold_keyboard();
     if (g_steps && GetTickCount64() - g_steps_since > kHurry) calm_down();
 }
 
@@ -344,10 +342,10 @@ constexpr std::uint64_t kPin = 0x019F44C0, kPinned = 0x03C2BB40, kGetPinned = 0x
 constexpr std::uint64_t kClosest = 0x04C132F0; // OBJECT::GET_CLOSEST_OBJECT_OF_TYPE
 constexpr std::uint64_t kBells[] = {0x3E9D75CCDF81B7A3, 0x97E36ECF6715B6D0, 0xE832B97ADC169217, 0xD9D032F54AB9474C, 0xBCA662B1C7A7196D};
 constexpr std::uint32_t kOurs = 0x6B311000; // the numbers given out here; the game's own are small
-using Pin = std::int32_t(std::uint64_t, const float*, std::uint32_t);
-using Pinned = bool(std::uint32_t);
-using GetPinned = std::uint64_t*(std::uint64_t*, std::uint32_t);
-using Unpin = std::uint64_t(std::uint32_t);
+using Pin = std::int32_t GAME_CALL(std::uint64_t, const float*, std::uint32_t);
+using Pinned = bool GAME_CALL(std::uint32_t);
+using GetPinned = std::uint64_t* GAME_CALL(std::uint64_t*, std::uint32_t);
+using Unpin = std::uint64_t GAME_CALL(std::uint32_t);
 Pin* g_pin = nullptr;
 Pinned* g_pinned = nullptr;
 GetPinned* g_get_pinned = nullptr;
@@ -356,7 +354,7 @@ std::uint64_t g_bells[8][2]{};
 std::uint32_t g_bell = 0;
 
 std::uint64_t* ours(std::uint32_t id) { return id >= kOurs && id < kOurs + std::size(g_bells) ? g_bells[id - kOurs] : nullptr; }
-std::int32_t on_pin(std::uint64_t model, const float* at, std::uint32_t what)
+std::int32_t GAME_CALL on_pin(std::uint64_t model, const float* at, std::uint32_t what)
 {
     const bool bell = at && std::find(std::begin(kBells), std::end(kBells), model) != std::end(kBells);
     const float where[4] = {bell ? at[0] : 0, bell ? at[1] : 0, bell ? at[2] : 0, 0.3f};
@@ -376,15 +374,25 @@ std::int32_t on_pin(std::uint64_t model, const float* at, std::uint32_t what)
     g_host.log(VISE_LOG_INFO, "[besitz] the workout gets the kettlebell of a mod");
     return static_cast<std::int32_t>(kOurs + n);
 }
-bool on_pinned(std::uint32_t id) { const std::uint64_t* const b = ours(id); return b ? b[0] != 0 : g_pinned(id); }
-std::uint64_t* on_get_pinned(std::uint64_t* to, std::uint32_t id)
+bool GAME_CALL on_pinned(std::uint32_t id) { const std::uint64_t* const b = ours(id); return b ? b[0] != 0 : g_pinned(id); }
+// The command that asks it, and the only one that does: taken where the function itself can't be, it is very short (so on PengVIn).
+constexpr std::uint64_t kPinnedCommand = 0x03C0ED20;
+constexpr std::uint8_t kPinnedCommandStart[] = {0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x83, 0x79, 0x10, 0x00};
+AnyCommand* g_pinned_command = nullptr;
+void GAME_CALL on_pinned_command(Ctx* c)
+{
+    const std::uint64_t* const b = c->argc >= 0 ? ours(static_cast<std::uint32_t>(c->args[0])) : nullptr;
+    if (b) c->result[0] = b[0] != 0;
+    else g_pinned_command(c);
+}
+std::uint64_t* GAME_CALL on_get_pinned(std::uint64_t* to, std::uint32_t id)
 {
     const std::uint64_t* const b = ours(id);
     if (!b) return g_get_pinned(to, id);
     to[0] = b[0]; to[1] = b[1];
     return to;
 }
-std::uint64_t on_unpin(std::uint32_t id)
+std::uint64_t GAME_CALL on_unpin(std::uint32_t id)
 {
     std::uint64_t* const b = ours(id);
     if (!b) return g_unpin(id);
@@ -431,7 +439,7 @@ constexpr std::uint32_t kKeptOut = 0xD21F1E31; // the tag; its name is not known
 constexpr std::uint64_t kCampers[] = {0x21D5061307A28EDC, 0x071F190F26C024CC, 0x2D3AD15FD56BCBC0, 0x2559BA9E0E35B891}; // Journey, Moocher, Voyager, Trotter
 struct Tags { void* kind; std::uint32_t count, room; std::uint64_t a, b; void* c; std::uint32_t first; }; // a script's list
 static_assert(offsetof(Tags, first) == 0x28);
-using AnyTag = void(Ctx*);
+using AnyTag = void GAME_CALL(Ctx*);
 AnyTag* g_any_tag = nullptr;
 AnyTag* g_all_tags = nullptr;
 bool asks_for_it(const Ctx* c, bool all)
@@ -504,10 +512,10 @@ void answer(Ctx* c, AnyTag* game, bool all)
 constexpr std::uint64_t kMay = 0x0067E5B0; // (vehicle, action, where you sit, where the driver sits)
 constexpr std::uint8_t kMayStart[] = {0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x40};
 constexpr std::uint32_t kLamps = 0x76E383B7;
-using May = bool(void*, std::uint32_t, void*, void*);
+using May = bool GAME_CALL(void*, std::uint32_t, void*, void*);
 May* g_may = nullptr;
 std::atomic<void*> g_lit[6]{};
-bool on_may(void* vehicle, std::uint32_t action, void* seat, void* driver)
+bool GAME_CALL on_may(void* vehicle, std::uint32_t action, void* seat, void* driver)
 {
     const bool yes = g_may(vehicle, action, seat, driver);
     if (yes || action != kLamps || !vehicle || seat != driver) return yes;
@@ -526,8 +534,8 @@ void VISE_CALL on_lamps(void*, vise_str_view_t, vise_str_view_t payload)
     if (handles_of(payload, w, 6) < 0) return;
     for (int i = 0; i < 6; ++i) g_lit[i] = entity_of(w[i]);
 }
-void on_any_tag(Ctx* c) { answer(c, g_any_tag, false); }
-void on_all_tags(Ctx* c) { answer(c, g_all_tags, true); }
+void GAME_CALL on_any_tag(Ctx* c) { answer(c, g_any_tag, false); }
+void GAME_CALL on_all_tags(Ctx* c) { answer(c, g_all_tags, true); }
 } // namespace
 
 VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
@@ -554,7 +562,12 @@ VISE_PLUGIN_ENTRY(const vise_host_api_v1* host, vise_plugin_info_v1* info)
     if (api.register_hook(kRun, &on_run, &g_run, &g_run_hook) == VISE_OK) (void)api.subscribe_event("camp_life:wardrobe", &on_wardrobe, nullptr, &wardrobe);
     else g_host.log(VISE_LOG_INFO, "[besitz] no wardrobe: another mod is in its place");
     vise_handle_t bells[4]{};
-    if (api.register_hook(kPinned, &on_pinned, &g_pinned, &bells[0]) != VISE_OK || api.register_hook(kGetPinned, &on_get_pinned, &g_get_pinned, &bells[1]) != VISE_OK
+    bool pinned = api.register_hook(kPinned, &on_pinned, &g_pinned, &bells[0]) == VISE_OK;
+    if (!pinned) {
+        g_pinned = reinterpret_cast<Pinned*>(g_base + kPinned);
+        pinned = api.register_hook(kPinnedCommand, &on_pinned_command, &g_pinned_command, &bells[0], kPinnedCommandStart) == VISE_OK;
+    }
+    if (!pinned || api.register_hook(kGetPinned, &on_get_pinned, &g_get_pinned, &bells[1]) != VISE_OK
         || api.register_hook(kUnpin, &on_unpin, &g_unpin, &bells[2]) != VISE_OK || api.register_hook(kPin, &on_pin, &g_pin, &bells[3]) != VISE_OK)
         g_host.log(VISE_LOG_INFO, "[besitz] no workout at a mod's kettlebell: another mod is in its place");
     vise_handle_t put{};
